@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#8b542d">
+  <meta name="description" content="Memor'ia, un espace pour préserver les souvenirs.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+  <title>Memor'ia</title>
+</head>
+<body>
+  <main class="app-shell">
+    <header class="brand-header">
+      <h1>MEMOR'IA</h1>
+      <p>IA MEMORIA</p>
+    </header>
+
+    <section id="home" class="screen active">
+      <article class="welcome-card card">
+        <h2>Bienvenue</h2>
+        <p>Un espace pour garder ce qui ne doit pas être oublié.</p>
+        <button class="primary-button" data-screen="forum">Parler à IA MEMORIA <span>›</span></button>
+      </article>
+      <article class="card empty-card">
+        <div class="heart">♡</div>
+        <h3>Aucun proche ajouté</h3>
+        <p>Ajoute une personne pour commencer à construire son espace mémoire.</p>
+      </article>
+      <article class="card info-card">
+        <h3>▣ &nbsp; Livre d'or</h3>
+        <p>Les hommages et les souvenirs partagés apparaîtront ici.</p>
+      </article>
+    </section>
+
+    <section id="forum" class="screen">
+      <article class="card">
+        <h2>Communauté mondiale</h2>
+        <p>Échange avec des personnes du monde entier autour de la mémoire.</p>
+      </article>
+
+      <article class="card composer">
+        <h3>Partager un message</h3>
+        <div class="composer-row">
+          <textarea id="message-input" rows="3" placeholder="Écris ton message…"></textarea>
+          <button id="mic-button" class="mic-button" aria-label="Parler avec le microphone">🎙️</button>
+        </div>
+        <p id="speech-status" class="status" aria-live="polite"></p>
+        <button id="publish-button" class="primary-button">Publier</button>
+      </article>
+
+      <div id="posts" class="posts"></div>
+
+      <article class="card info-card">
+        <h3>🌍 Forum ouvert à tous</h3>
+        <p>Les messages interdits sont refusés automatiquement avant publication.</p>
+      </article>
+    </section>
+
+    <section id="memories" class="screen">
+      <article class="card empty-card">
+        <div class="large-icon">▧</div>
+        <h2>Aucun souvenir</h2>
+        <p>Ajoute ton premier souvenir à Memor'ia.</p>
+      </article>
+    </section>
+
+    <section id="account" class="screen">
+      <article class="card info-card">
+        <h2>Compte</h2>
+        <p>La création de compte sera ajoutée avec le serveur en ligne.</p>
+      </article>
+    </section>
+  </main>
+
+  <nav class="tab-bar" aria-label="Navigation principale">
+    <button class="tab active" data-screen="home">⌂<span>Accueil</span></button>
+    <button class="tab" data-screen="memories">♥<span>Souvenirs</span></button>
+    <button class="tab" data-screen="forum">▣<span>Forum</span></button>
+    <button class="tab" data-screen="account">●<span>Compte</span></button>
+  </nav>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>

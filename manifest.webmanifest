@@ -1,0 +1,10 @@
+{
+  "name": "Memor'ia",
+  "short_name": "Memor'ia",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#e8d2b8",
+  "theme_color": "#8b542d",
+  "lang": "fr",
+  "description": "Un espace pour préserver les souvenirs."
+}
