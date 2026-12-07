@@ -1,0 +1,288 @@
+import SwiftUI
+
+struct AccountView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var scheme
+    @State private var signup = false
+    @State private var displayName = ""
+    @State private var email = ""
+    @State private var password = ""
+    @State private var formError = ""
+    @State private var profileName = ""
+    @State private var profileError = ""
+    @State private var confirmDelete = false
+    @State private var deleteError = ""
+
+    var body: some View {
+        MemoriaScreen(eyebrow: "Memor'ia", title: "Compte") {
+            if app.configStatus != .ok {
+                ClosedNote(kind: "account", status: app.configStatus)
+            } else if app.remoteError && app.session == nil {
+                ServerProblemCard { Task { await app.retry() } }
+            } else if app.session == nil {
+                authCard
+            } else {
+                profileCard
+                if app.remoteError {
+                    ServerProblemCard { Task { await app.retry() } }
+                } else {
+                    if app.suspended {
+                        Card {
+                            Text("Écriture suspendue")
+                                .font(.system(size: 22, weight: .semibold, design: .serif))
+                            Text("La modération a suspendu ta participation au forum.")
+                        }
+                    }
+                    blockedCard
+                    if app.isModerator {
+                        moderationCard
+                    }
+                }
+                deleteCard
+            }
+            Text("Les proches, les souvenirs, les livres d'or et les témoignages de cet appareil ne sont pas envoyés sur le serveur. Ils restent ici.")
+                .font(.subheadline)
+                .foregroundStyle(MemoriaTheme.muted(scheme))
+            settingsCard
+        }
+    }
+
+    private var authCard: some View {
+        Card {
+            Text(signup ? "Créer un compte" : "Se connecter")
+                .font(.system(size: 22, weight: .semibold, design: .serif))
+            Text("Avec un e-mail et un mot de passe, ou un lien magique envoyé dans ta boîte.")
+            if signup {
+                labeled("Nom affiché") {
+                    TextField("Nom affiché", text: $displayName)
+                        .textInputAutocapitalization(.words)
+                        .textContentType(.nickname)
+                        .inputChrome()
+                }
+            }
+            labeled("E-mail") {
+                TextField("E-mail", text: $email)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.emailAddress)
+                    .textContentType(.emailAddress)
+                    .autocorrectionDisabled()
+                    .inputChrome()
+            }
+            labeled(signup ? "Mot de passe (8 caractères minimum)" : "Mot de passe") {
+                SecureField("Mot de passe", text: $password)
+                    .textContentType(signup ? .newPassword : .password)
+                    .inputChrome()
+            }
+            if !formError.isEmpty { FormErrorText(message: formError) }
+            MemoriaButton(title: signup ? "Créer le compte" : "Se connecter", fills: true) {
+                Task { await submitPassword() }
+            }
+            MemoriaButton(title: "Recevoir un lien magique", kind: .secondary, fills: true) {
+                Task { await submitMagic() }
+            }
+            MemoriaButton(title: signup ? "J'ai déjà un compte" : "Créer un compte", kind: .ghost) {
+                signup.toggle()
+                formError = ""
+            }
+            Text("Le lien magique ouvre Memor'ia si l'adresse memoria://auth-callback est autorisée dans Supabase. Le mot de passe, lui, se saisit ici.")
+                .font(.subheadline)
+                .foregroundStyle(MemoriaTheme.muted(scheme))
+        }
+    }
+
+    private var profileCard: some View {
+        Card {
+            Text("Ton compte")
+                .font(.system(size: 22, weight: .semibold, design: .serif))
+            Text(app.session?.email ?? "")
+            labeled("Nom affiché") {
+                TextField("Nom affiché", text: $profileName)
+                    .textInputAutocapitalization(.words)
+                    .textContentType(.nickname)
+                    .inputChrome()
+            }
+            if !profileError.isEmpty { FormErrorText(message: profileError) }
+            MemoriaButton(title: "Enregistrer le nom") {
+                Task {
+                    if let error = await app.saveDisplayName(profileName) {
+                        profileError = error
+                    } else {
+                        profileError = ""
+                    }
+                }
+            }
+            Text(app.termsOK ? "Règles du forum acceptées." : "Les règles du forum ne sont pas encore acceptées.")
+                .font(.subheadline)
+                .foregroundStyle(MemoriaTheme.muted(scheme))
+            MemoriaButton(title: "Se déconnecter", kind: .secondary) {
+                Task { await app.signOut() }
+            }
+        }
+        .onAppear { profileName = app.profile?.displayName ?? "" }
+        .onChange(of: app.profile?.displayName) { _, name in
+            if let name, profileName.isEmpty || !profileError.isEmpty {
+                profileName = name
+            }
+        }
+    }
+
+    private var blockedCard: some View {
+        Card {
+            Text("Personnes bloquées")
+                .font(.system(size: 22, weight: .semibold, design: .serif))
+            if app.blocks.isEmpty {
+                Text("Tu n'as bloqué personne.")
+                    .foregroundStyle(MemoriaTheme.muted(scheme))
+            } else {
+                ForEach(app.blocks) { row in
+                    HStack {
+                        Text(row.displayName)
+                        Spacer()
+                        MemoriaButton(title: "Débloquer", kind: .secondary) {
+                            Task { await app.unblock(userID: row.blockedID) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var moderationCard: some View {
+        Card {
+            Text("Modération")
+                .font(.system(size: 22, weight: .semibold, design: .serif))
+            Text("Signalements")
+                .font(.headline)
+            if app.reports.isEmpty {
+                Text("Aucun signalement.")
+                    .foregroundStyle(MemoriaTheme.muted(scheme))
+            } else {
+                ForEach(app.reports) { report in
+                    Text("\(label(report.targetType)) · \(French.formatStamp(report.createdAt)) · \(report.reason)")
+                }
+            }
+            Text("Suspensions")
+                .font(.headline)
+            if app.suspensions.isEmpty {
+                Text("Aucune suspension.")
+                    .foregroundStyle(MemoriaTheme.muted(scheme))
+            } else {
+                ForEach(app.suspensions) { row in
+                    HStack {
+                        Text(row.displayName)
+                        Spacer()
+                        MemoriaButton(title: "Lever la suspension", kind: .secondary) {
+                            Task { await app.unsuspend(userID: row.userID) }
+                        }
+                    }
+                }
+            }
+            MemoriaButton(title: "Actualiser", kind: .secondary) { Task { await app.retry() } }
+        }
+    }
+
+    private var deleteCard: some View {
+        Card {
+            Text("Supprimer mon compte")
+                .font(.system(size: 22, weight: .semibold, design: .serif))
+            Text("Le compte, le nom affiché et les messages du forum sont effacés. Les proches, souvenirs, livres d'or et témoignages restent sur cet iPhone.")
+            if !deleteError.isEmpty { FormErrorText(message: deleteError) }
+            MemoriaButton(title: "Supprimer mon compte", kind: .danger) { confirmDelete = true }
+        }
+        .alert("Supprimer ton compte ?", isPresented: $confirmDelete) {
+            Button("Supprimer le compte", role: .destructive) {
+                Task {
+                    if let error = await app.deleteAccount() {
+                        deleteError = error
+                    } else {
+                        deleteError = ""
+                    }
+                }
+            }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            Text("Cette action retire le compte sur le serveur. Elle ne peut pas être annulée.")
+        }
+    }
+
+    private var settingsCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Réglages")
+                .font(.system(size: 22, weight: .semibold, design: .serif))
+            Text(statusLine)
+                .font(.subheadline)
+                .foregroundStyle(MemoriaTheme.muted(scheme))
+            CrisisResources()
+            Text("Memor'ia \(version)")
+                .font(.footnote)
+                .foregroundStyle(MemoriaTheme.muted(scheme))
+        }
+    }
+
+    private var statusLine: String {
+        switch app.configStatus {
+        case .empty:
+            "Le serveur n'est pas encore renseigné. Le forum, le compte en ligne et IA MEMORIA affichent « bientôt »."
+        case .ok:
+            "Le serveur est configuré. La clé d'IA, elle, reste uniquement sur la fonction memoria-chat."
+        case .invalid:
+            "L'adresse ou la clé dans Supabase.plist n'est pas utilisable."
+        case .serviceRole:
+            "Une clé secrète a été collée. Il faut la clé anon publique, jamais service_role."
+        }
+    }
+
+    private var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+    }
+
+    private func labeled<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.body.weight(.bold))
+            content()
+        }
+    }
+
+    private func label(_ type: String) -> String {
+        switch type {
+        case "reply": "Réponse"
+        case "user": "Membre"
+        default: "Message"
+        }
+    }
+
+    private func submitPassword() async {
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard validEmail(trimmed) else {
+            formError = "Indique un e-mail valide."
+            return
+        }
+        if signup {
+            formError = await app.signUp(email: trimmed, password: password, displayName: displayName) ?? ""
+        } else {
+            if password.isEmpty {
+                formError = "Indique le mot de passe."
+                return
+            }
+            formError = await app.signIn(email: trimmed, password: password) ?? ""
+        }
+        if formError.isEmpty {
+            password = ""
+        }
+    }
+
+    private func submitMagic() async {
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard validEmail(trimmed) else {
+            formError = "Indique un e-mail valide."
+            return
+        }
+        formError = await app.magicLink(email: trimmed, displayName: signup ? displayName : nil) ?? ""
+    }
+
+    private func validEmail(_ value: String) -> Bool {
+        let parts = value.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return false }
+        return !parts[0].isEmpty && parts[1].contains(".") && !parts[1].hasPrefix(".") && !parts[1].hasSuffix(".")
+    }
+}
