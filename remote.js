@@ -90,22 +90,18 @@ export async function loadOwnSuspension(client, userId) {
   return data;
 }
 
-export async function loadForum(client, userId, { moderator = false } = {}) {
-  assertUuid(userId);
-  const filter = moderator
-    ? "moderation_status.eq.visible,moderation_status.eq.flagged,moderation_status.eq.hidden"
-    : `moderation_status.eq.visible,moderation_status.eq.flagged,author_id.eq.${userId}`;
+export async function loadForum(client) {
   const { data, error } = await client
     .from("posts")
     .select(`
-      id, body, created_at, author_id, moderation_status,
+      id, body, created_at, author_id, moderation_status, removal_reason,
       author:profiles!posts_author_id_fkey ( display_name ),
       replies (
-        id, body, created_at, author_id, moderation_status,
+        id, body, created_at, author_id, moderation_status, removal_reason,
         author:profiles!replies_author_id_fkey ( display_name )
       )
     `)
-    .or(filter)
+    .eq("moderation_status", "visible")
     .order("created_at", { ascending: false })
     .limit(40);
   if (error) throw error;
@@ -172,7 +168,7 @@ export async function publishReply(client, userId, postId, body) {
   if (error) throw error;
 }
 
-const CONTENT_TABLES = { post: "posts", reply: "replies", testimony: "testimonies" };
+const CONTENT_TABLES = { post: "posts", reply: "replies", testimony: "testimonies", guestbook: "guestbook_entries" };
 
 export async function deleteContent(client, kind, id) {
   const table = CONTENT_TABLES[kind];
@@ -185,7 +181,7 @@ export async function deleteContent(client, kind, id) {
 export async function reportContent(client, userId, targetType, targetId, reason) {
   assertUuid(userId);
   assertUuid(targetId);
-  if (!["post", "reply", "user", "testimony"].includes(targetType)) throw new Error("identifiant");
+  if (!["post", "reply", "user", "testimony", "guestbook"].includes(targetType)) throw new Error("identifiant");
   const { error } = await client.from("reports").insert({
     reporter_id: userId,
     target_type: targetType,
@@ -209,11 +205,13 @@ export async function unblockUser(client, userId, blockedId) {
   if (error) throw error;
 }
 
-export async function setModeration(client, kind, id, status) {
+export async function setModeration(client, kind, id, status, reason) {
   const table = CONTENT_TABLES[kind];
-  if (!table || !["visible", "hidden"].includes(status)) throw new Error("identifiant");
+  if (!table || !["visible", "hidden", "removed"].includes(status)) throw new Error("identifiant");
   assertUuid(id);
-  const { error } = await client.from(table).update({ moderation_status: status }).eq("id", id);
+  const patch = { moderation_status: status };
+  if (status === "hidden" || status === "removed") patch.removal_reason = reason || null;
+  const { error } = await client.from(table).update(patch).eq("id", id);
   if (error) throw error;
 }
 
@@ -248,20 +246,16 @@ async function readInvokeError(error) {
   return { status: 0, body: null };
 }
 
-export async function loadTestimonies(client, userId, { moderator = false } = {}) {
-  assertUuid(userId);
-  const filter = moderator
-    ? "moderation_status.eq.visible,moderation_status.eq.flagged,moderation_status.eq.hidden"
-    : `moderation_status.eq.visible,moderation_status.eq.flagged,author_id.eq.${userId}`;
+export async function loadTestimonies(client) {
   const { data, error } = await client
     .from("testimonies")
     .select(`
       id, title, category, body, experience_date, loved_one_label, audio_path,
-      moderation_status, created_at, author_id,
+      moderation_status, removal_reason, created_at, author_id,
       author:profiles!testimonies_author_id_fkey ( display_name ),
       testimony_reactions ( user_id )
     `)
-    .or(filter)
+    .eq("moderation_status", "visible")
     .order("created_at", { ascending: false })
     .limit(40);
   if (error) throw error;
@@ -293,6 +287,57 @@ export async function testimonyAudioUrl(client, path) {
   const { data, error } = await client.storage.from("testimony-audio").createSignedUrl(path, 60 * 60);
   if (error) throw error;
   return data?.signedUrl || "";
+}
+
+export async function publishGuestbook(client, userId, payload) {
+  assertUuid(userId);
+  const { data, error } = await client
+    .from("guestbook_entries")
+    .insert({
+      author_id: userId,
+      loved_one_label: payload.lovedOneLabel || null,
+      signer_name: payload.signerName || null,
+      body: payload.body
+    })
+    .select("id")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function loadGuestbookEntries(client) {
+  const { data, error } = await client
+    .from("guestbook_entries")
+    .select(`
+      id, body, signer_name, loved_one_label, moderation_status, removal_reason, created_at, author_id,
+      author:profiles!guestbook_entries_author_id_fkey ( display_name )
+    `)
+    .eq("moderation_status", "visible")
+    .order("created_at", { ascending: false })
+    .limit(40);
+  if (error) throw error;
+  return data || [];
+}
+
+export async function loadRemovedContent(client) {
+  const tables = [
+    ["post", "posts", "id, body, moderation_status, removal_reason, removed_at, created_at, author_id, author:profiles!posts_author_id_fkey(display_name)"],
+    ["reply", "replies", "id, body, moderation_status, removal_reason, removed_at, created_at, author_id, author:profiles!replies_author_id_fkey(display_name)"],
+    ["testimony", "testimonies", "id, title, body, moderation_status, removal_reason, removed_at, created_at, author_id, author:profiles!testimonies_author_id_fkey(display_name)"],
+    ["guestbook", "guestbook_entries", "id, body, signer_name, moderation_status, removal_reason, removed_at, created_at, author_id, author:profiles!guestbook_entries_author_id_fkey(display_name)"]
+  ];
+  const rows = [];
+  for (const [kind, table, columns] of tables) {
+    const { data, error } = await client.from(table).select(columns).in("moderation_status", ["hidden", "removed"]).order("created_at", { ascending: false }).limit(30);
+    if (error) throw error;
+    for (const row of data || []) rows.push({ ...row, kind });
+  }
+  return rows.sort((a, b) => String(b.removed_at || b.created_at).localeCompare(String(a.removed_at || a.created_at)));
+}
+
+export async function deleteMyAccount(client, mode) {
+  const { error } = await client.rpc("delete_my_account", { mode });
+  if (error) throw error;
 }
 
 export async function publishTestimony(client, userId, payload) {

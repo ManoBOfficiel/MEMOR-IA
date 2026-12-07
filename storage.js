@@ -335,6 +335,7 @@ export async function saveGuestbook(input) {
     lovedOneId: input.lovedOneId,
     authorName,
     message,
+    sharedId: existing?.sharedId || null,
     ...stamp(existing)
   };
   await putRecord("guestbook", record);
@@ -352,8 +353,6 @@ export async function deleteGuestbook(id) {
   await putRecord("guestbook", note);
 }
 
-const CHAT_LIMIT = 200;
-
 export async function addChatMessage({ role, content, crisis = false }) {
   const row = {
     id: uid(),
@@ -363,11 +362,6 @@ export async function addChatMessage({ role, content, crisis = false }) {
     createdAt: nowIso()
   };
   await putRecord("chat", row);
-  const rows = (await getAll("chat")).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const extra = rows.length - CHAT_LIMIT;
-  for (let index = 0; index < extra; index += 1) {
-    await deleteRecord("chat", rows[index].id);
-  }
   return row;
 }
 
@@ -483,6 +477,16 @@ export async function setTestimonyThanks(id, thanks) {
   story.syncState = "pending";
   await putRecord("testimonies", story);
   return story;
+}
+
+export async function attachGuestbookShare(id, sharedId) {
+  const note = await getRecord("guestbook", id);
+  if (!note || note.deletedAt) throw new Error("missing");
+  note.sharedId = sharedId || null;
+  note.updatedAt = nowIso();
+  note.syncState = sharedId ? "synced" : "pending";
+  await putRecord("guestbook", note);
+  return note;
 }
 
 export async function attachTestimonyShare(id, sharedId, sharedAudioPath) {

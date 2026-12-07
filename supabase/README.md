@@ -74,7 +74,21 @@ values ('uuid-du-membre', 'uuid-du-moderateur', 'à préciser');
 
 L'application permet aussi ces actions au modérateur connecté.
 
-## 6. Témoignages partagés
+## 6. Conservation et modération
+
+Après `schema.sql`, exécute `migrations/20261207120000_permanent_moderation.sql`.
+
+Ce script :
+
+- garde les messages, réponses, témoignages et hommages partagés sans expiration ;
+- remplace le statut `flagged` par `visible`, `hidden` ou `removed`, avec `removed_by`, `removed_at` et `removal_reason` ;
+- crée la table `moderators` ;
+- laisse un signalement en file, sans retirer le message ;
+- ajoute `delete_my_account` : `anonymize` (défaut, nom « Membre parti ») ou `delete_messages`.
+
+Puis crée ton compte dans l'application et exécute `seed.moderator.sql` après avoir remplacé `REMPLACER_PAR_TON_EMAIL`.
+
+## 7. Témoignages partagés
 
 Relancer `schema.sql` si le projet existe déjà. Le script ajoute :
 
@@ -86,7 +100,7 @@ Les catégories sont `evp`, `astral`, `faith` et `signs`. Un récit local n'est 
 
 Les mots de voyance, de médium et de service payant sont refusés, comme les insultes déjà en place. L'application rappelle qu'elle n'établit pas de contact avec une personne disparue.
 
-## 7. IA MEMORIA
+## 8. IA MEMORIA
 
 La fonction est dans `functions/memoria-chat`. Elle refuse les appels sans membre connecté. `verify_jwt` est à `false` dans `config.toml` pour que le prévol CORS du navigateur passe ; le contrôle du jeton est fait dans la fonction.
 

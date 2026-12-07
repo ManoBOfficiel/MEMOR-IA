@@ -155,6 +155,13 @@ create index if not exists replies_author_idx on public.replies (author_id);
 create index if not exists reports_created_idx on public.reports (created_at desc);
 create index if not exists blocks_blocked_idx on public.blocks (blocked_id);
 
+create table if not exists public.moderators (
+  user_id uuid primary key references public.profiles (id) on delete cascade,
+  email text,
+  is_admin boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
 create or replace function private.is_moderator()
 returns boolean
 language sql
@@ -162,10 +169,8 @@ stable
 security definer
 set search_path = public
 as $$
-  select exists (
-    select 1 from public.profiles
-    where id = auth.uid() and role = 'moderator'
-  );
+  select exists (select 1 from public.moderators where user_id = auth.uid())
+      or exists (select 1 from public.profiles where id = auth.uid() and role = 'moderator');
 $$;
 
 create or replace function private.is_suspended(uid uuid)
@@ -195,6 +200,8 @@ as $$
   );
 $$;
 
+alter table public.profiles add column if not exists anonymized_at timestamptz;
+
 create or replace function private.can_contribute()
 returns boolean
 language sql
@@ -206,7 +213,7 @@ as $$
     select 1 from public.profiles
     where id = auth.uid()
       and terms_accepted_at is not null
-      and terms_version = '2026-12'
+      and terms_version = '2026-12-07'
   )
   and not private.is_suspended(auth.uid());
 $$;
@@ -387,6 +394,7 @@ create trigger reports_prepare
   before insert on public.reports
   for each row execute function public.prepare_report();
 
+-- Un signalement reste en file : il ne change pas le statut du message.
 create or replace function public.apply_report()
 returns trigger
 language plpgsql
@@ -394,19 +402,6 @@ security definer
 set search_path = public
 as $$
 begin
-  if new.target_type = 'post' then
-    update public.posts
-      set moderation_status = 'flagged'
-      where id = new.target_id and moderation_status = 'visible';
-  elsif new.target_type = 'reply' then
-    update public.replies
-      set moderation_status = 'flagged'
-      where id = new.target_id and moderation_status = 'visible';
-  elsif new.target_type = 'testimony' then
-    update public.testimonies
-      set moderation_status = 'flagged'
-      where id = new.target_id and moderation_status = 'visible';
-  end if;
   return new;
 end;
 $$;

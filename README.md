@@ -59,7 +59,7 @@ Il faut le HTTPS pour le microphone, le lien magique et l'installation. Sur iPho
 Il n'y a pas encore de projet. Les étapes ci-dessous le créent. Le détail technique est aussi dans `supabase/README.md`.
 
 1. Créer un projet sur [supabase.com](https://supabase.com).
-2. Ouvrir **SQL Editor**, coller tout le fichier `supabase/schema.sql`, puis l'exécuter. Le script crée les tables, les règles de sécurité (RLS) et le filtre de mots.
+2. Ouvrir **SQL Editor**. Coller et exécuter `supabase/schema.sql`. Puis coller et exécuter `supabase/migrations/20261207120000_permanent_moderation.sql`. Si le projet existe déjà, exécute seulement ce fichier de migration : il ne recrée pas les comptes. Il n'y a aucune suppression automatique.
 3. Ouvrir **Authentication > Providers** et laisser **Email** activé. Pour le mot de passe, une longueur minimale de 8 caractères correspond à l'application. La confirmation par e-mail peut rester activée : l'application le dit alors à la personne.
 4. Ouvrir **Authentication > URL Configuration**.
    - **Site URL** : `https://manobofficiel.github.io/MEMOR-IA/`
@@ -79,19 +79,13 @@ export const MEMORIA_CONFIG = {
 ```
 
 7. Ne jamais y mettre la clé `service_role`, une clé `sb_secret_…`, ni la clé du modèle d'IA. L'application refuse une clé secrète et le dit à l'écran.
-8. Redéployer le site. Le service worker est en `memoria-pwa-v3` et recharge les fichiers dès que la connexion est là.
+8. Redéployer le site. Le service worker est en `memoria-pwa-v5` et recharge les fichiers dès que la connexion est là.
 
-Si le schéma a déjà été exécuté, relance `supabase/schema.sql` : il ajoute les témoignages, le bucket audio et les mots liés à la voyance ou aux services payants, sans effacer les comptes ni le forum.
+9. Créer ton compte dans l'application, avec l'e-mail que tu veux utiliser pour modérer.
+10. Ouvrir `supabase/seed.moderator.sql`, remplacer `REMPLACER_PAR_TON_EMAIL` par cet e-mail, puis exécuter le fichier dans le SQL Editor. Ça t'inscrit dans la table `moderators` comme administrateur. Ne mets aucune clé secrète dans ce fichier.
+11. Recharger Memor'ia. L'onglet Compte affiche **Espace modération** : signalements, contenus masqués ou retirés, bannissement.
 
-Pour nommer un modérateur, récupérer l'UUID du compte dans **Authentication > Users**, puis exécuter dans le SQL Editor :
-
-```sql
-update public.profiles
-set role = 'moderator'
-where id = 'coller-ici-l-uuid';
-```
-
-Le modérateur voit les signalements dans l'onglet Compte, peut retirer ou rétablir un message, et suspendre un membre. Les signalements sont aussi dans la table `reports`.
+Les messages du forum, les réponses, les témoignages partagés et les hommages partagés restent sans date de fin. Un signalement ne les retire pas tout seul. Toi seul, comme modérateur, peux masquer, retirer (avec une raison notée) ou rétablir. La personne peut aussi supprimer son propre message, ou fermer son compte en gardant les messages sous le nom « Membre parti » (choix proposé) ou en demandant leur effacement.
 
 ## Activer IA MEMORIA
 
