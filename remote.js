@@ -172,9 +172,11 @@ export async function publishReply(client, userId, postId, body) {
   if (error) throw error;
 }
 
+const CONTENT_TABLES = { post: "posts", reply: "replies", testimony: "testimonies" };
+
 export async function deleteContent(client, kind, id) {
-  const table = kind === "reply" ? "replies" : "posts";
-  if (kind !== "reply" && kind !== "post") throw new Error("identifiant");
+  const table = CONTENT_TABLES[kind];
+  if (!table) throw new Error("identifiant");
   assertUuid(id);
   const { error } = await client.from(table).delete().eq("id", id);
   if (error) throw error;
@@ -183,7 +185,7 @@ export async function deleteContent(client, kind, id) {
 export async function reportContent(client, userId, targetType, targetId, reason) {
   assertUuid(userId);
   assertUuid(targetId);
-  if (!["post", "reply", "user"].includes(targetType)) throw new Error("identifiant");
+  if (!["post", "reply", "user", "testimony"].includes(targetType)) throw new Error("identifiant");
   const { error } = await client.from("reports").insert({
     reporter_id: userId,
     target_type: targetType,
@@ -208,8 +210,8 @@ export async function unblockUser(client, userId, blockedId) {
 }
 
 export async function setModeration(client, kind, id, status) {
-  const table = kind === "reply" ? "replies" : "posts";
-  if (!["visible", "hidden"].includes(status)) throw new Error("identifiant");
+  const table = CONTENT_TABLES[kind];
+  if (!table || !["visible", "hidden"].includes(status)) throw new Error("identifiant");
   assertUuid(id);
   const { error } = await client.from(table).update({ moderation_status: status }).eq("id", id);
   if (error) throw error;
@@ -244,6 +246,88 @@ async function readInvokeError(error) {
     return { status: response.status, body };
   }
   return { status: 0, body: null };
+}
+
+export async function loadTestimonies(client, userId, { moderator = false } = {}) {
+  assertUuid(userId);
+  const filter = moderator
+    ? "moderation_status.eq.visible,moderation_status.eq.flagged,moderation_status.eq.hidden"
+    : `moderation_status.eq.visible,moderation_status.eq.flagged,author_id.eq.${userId}`;
+  const { data, error } = await client
+    .from("testimonies")
+    .select(`
+      id, title, category, body, experience_date, loved_one_label, audio_path,
+      moderation_status, created_at, author_id,
+      author:profiles!testimonies_author_id_fkey ( display_name ),
+      testimony_reactions ( user_id )
+    `)
+    .or(filter)
+    .order("created_at", { ascending: false })
+    .limit(40);
+  if (error) throw error;
+  return data || [];
+}
+
+export async function uploadTestimonyAudio(client, userId, storyId, blob, contentType) {
+  assertUuid(userId);
+  const type = String(contentType || blob.type || "audio/webm").split(";")[0];
+  const ext = type.includes("mp4") || type.includes("m4a") || type.includes("aac")
+    ? "m4a"
+    : type.includes("mpeg") || type.includes("mp3")
+      ? "mp3"
+      : type.includes("wav")
+        ? "wav"
+        : type.includes("ogg")
+          ? "ogg"
+          : "webm";
+  const path = `${userId}/${storyId}.${ext}`;
+  const { error } = await client.storage.from("testimony-audio").upload(path, blob, {
+    contentType: type,
+    upsert: true
+  });
+  if (error) throw error;
+  return path;
+}
+
+export async function testimonyAudioUrl(client, path) {
+  const { data, error } = await client.storage.from("testimony-audio").createSignedUrl(path, 60 * 60);
+  if (error) throw error;
+  return data?.signedUrl || "";
+}
+
+export async function publishTestimony(client, userId, payload) {
+  assertUuid(userId);
+  const { data, error } = await client
+    .from("testimonies")
+    .insert({
+      author_id: userId,
+      title: payload.title,
+      category: payload.category,
+      body: payload.body,
+      experience_date: payload.experienceDate || null,
+      loved_one_label: payload.lovedOneLabel || null,
+      audio_path: payload.audioPath || null
+    })
+    .select("id, audio_path")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function setTestimonyThanksRemote(client, userId, testimonyId, thanks) {
+  assertUuid(userId);
+  assertUuid(testimonyId);
+  if (thanks) {
+    const { error } = await client.from("testimony_reactions").insert({
+      testimony_id: testimonyId,
+      user_id: userId,
+      kind: "thanks"
+    });
+    if (error && !/duplicate|unique|23505/i.test(`${error.message} ${error.code || ""}`)) throw error;
+    return;
+  }
+  const { error } = await client.from("testimony_reactions").delete().eq("testimony_id", testimonyId).eq("user_id", userId);
+  if (error) throw error;
 }
 
 export async function sendToMemoria(client, messages) {

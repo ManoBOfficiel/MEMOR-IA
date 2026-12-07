@@ -74,7 +74,19 @@ values ('uuid-du-membre', 'uuid-du-moderateur', 'à préciser');
 
 L'application permet aussi ces actions au modérateur connecté.
 
-## 6. IA MEMORIA
+## 6. Témoignages partagés
+
+Relancer `schema.sql` si le projet existe déjà. Le script ajoute :
+
+- les tables `testimonies` et `testimony_reactions`, avec les mêmes règles de ligne que le forum ;
+- le signalement d'un témoignage (`target_type = 'testimony'`) ;
+- le bucket privé `testimony-audio` (8 Mo, audio seulement), lisible par les membres quand le récit est visible.
+
+Les catégories sont `evp`, `astral`, `faith` et `signs`. Un récit local n'est pas copié tout seul : la personne choisit « Partager ». Le prénom d'un proche peut apparaître ; le dossier privé du proche, non.
+
+Les mots de voyance, de médium et de service payant sont refusés, comme les insultes déjà en place. L'application rappelle qu'elle n'établit pas de contact avec une personne disparue.
+
+## 7. IA MEMORIA
 
 La fonction est dans `functions/memoria-chat`. Elle refuse les appels sans membre connecté. `verify_jwt` est à `false` dans `config.toml` pour que le prévol CORS du navigateur passe ; le contrôle du jeton est fait dans la fonction.
 

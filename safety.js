@@ -15,7 +15,19 @@ export const BANNED_TERMS = Object.freeze([
   "mensonge",
   "mensonges",
   "malhonnete",
-  "malhonnête"
+  "malhonnête",
+  "medium",
+  "voyance",
+  "voyant",
+  "clairvoyance",
+  "marabout",
+  "tarif",
+  "tarifs",
+  "consultation payante",
+  "seance payante",
+  "mes services",
+  "publicite",
+  "paypal"
 ]);
 
 /** Première personne : on ne transmet pas ces messages au modèle. */
