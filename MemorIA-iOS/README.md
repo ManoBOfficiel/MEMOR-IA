@@ -52,11 +52,13 @@ Authentification, dans le tableau Supabase :
 - **Authentication > Providers > Email** activé. Mot de passe d'au moins 8 caractères.
 - **Authentication > URL Configuration > Redirect URLs**, ajoute `memoria://auth-callback` pour le lien magique. Le lien ouvre l'app grâce au scheme `memoria`.
 
-Pour que le bouton **Supprimer mon compte** aboutisse (demandé par l'App Store dès qu'on peut créer un compte), exécute une fois le fichier `Supabase/delete_own_account.sql` de ce dossier dans le SQL Editor. Il retire l'utilisateur Auth et, par cascade, son profil et ses messages. Il ne touche pas aux souvenirs locaux.
+Les messages publiés (forum, réponses, témoignages partagés) sont prévus pour rester sans date de fin. Rien n'est effacé automatiquement, ni sur l'iPhone ni par une durée. Seule la personne qui a écrit, ou un modérateur, peut les retirer. Le statut est `visible`, `hidden` ou `removed` dans les tables `posts`, `replies` et `testimonies_shared`. Les modérateurs sont les lignes de la table `moderators`.
+
+Pour que le bouton **Supprimer mon compte** aboutisse, exécute une fois `Supabase/delete_own_account.sql` de ce dossier après le schéma du serveur. L'app propose deux choix, le premier par défaut : garder les messages sous le nom « Membre parti », ou les passer en `removed`. Les souvenirs sur l'iPhone ne sont pas touchés.
 
 IA MEMORIA appelle la fonction déjà prévue, `memoria-chat`. Le déploiement et le secret `AI_API_KEY` sont décrits dans `supabase/README.md`. Sans cette clé, l'écran dit que l'IA arrive bientôt. Un message de détresse aiguë reçoit le 3114 et le 112, sur l'appareil, même si la fonction ne répond pas.
 
-Pour nommer un modérateur, la requête SQL est la même que pour le site (`role = 'moderator'`). Le compte modérateur voit les signalements, peut retirer ou rétablir un message, et suspendre un membre.
+Pour nommer un modérateur, ajoute son identifiant dans la table `moderators` (`user_id`). Ce compte voit les signalements et peut masquer, retirer ou rétablir un message ou un témoignage partagé. Rien n'est purgé par le temps.
 
 ## À vérifier dans Xcode
 
@@ -70,10 +72,10 @@ Sans rien écrire dans `Supabase.plist` :
 
 Avec Supabase renseigné :
 
-- Créer un compte, accepter les règles du forum (version `2026-12`), publier, répondre, signaler, bloquer.
-- Un message qui contient un mot refusé, par exemple « haineux », est effacé avant l'envoi.
-- Se déconnecter, se reconnecter, demander un lien magique.
-- Supprimer le compte depuis Compte, après avoir exécuté `delete_own_account.sql`.
+- Créer un compte, accepter les règles (elles disent que les messages restent sans limite), publier, répondre, signaler et bloquer sur chaque message. Partager un témoignage : signaler et bloquer aussi.
+- Un message qui contient un mot refusé, par exemple « haineux », est refusé avant l'envoi. Aucun message local n'est effacé tout seul, y compris la conversation avec IA MEMORIA.
+- Un compte dans `moderators` voit Modération : masquer, retirer, rétablir.
+- Supprimer le compte : le premier choix garde les messages sous « Membre parti ». Le second les passe en `removed`.
 - IA MEMORIA : une phrase ordinaire reçoit une réponse une fois la fonction déployée avec sa clé. « Je veux mourir » affiche le texte avec le 3114 et le 112.
 
 Le dossier `Tools/` rejoue les mêmes contrôles de mots et de configuration que le site. Il ne fait pas partie de l'app.

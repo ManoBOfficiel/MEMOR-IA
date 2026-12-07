@@ -42,10 +42,12 @@ final class AppModel {
     var session: StoredSession?
     var profile: UserProfile?
     var suspended = false
+    var moderator = false
+    var sharedReady = false
     var blocks: [BlockRow] = []
     var posts: [ForumPost] = []
+    var sharedTestimonies: [SharedTestimony] = []
     var reports: [ReportRow] = []
-    var suspensions: [SuspensionRow] = []
     var remoteError = false
     var chatPending = false
     var toast: String?
@@ -57,7 +59,7 @@ final class AppModel {
     private let client = RemoteClient()
 
     var termsOK: Bool { profile?.acceptedTerms == true }
-    var isModerator: Bool { profile?.isModerator == true }
+    var isModerator: Bool { moderator }
     var hiddenAuthorIDs: Set<String> { Set(blocks.map(\.blockedID)) }
 
     func open(_ tab: AppTab) {
@@ -88,8 +90,10 @@ final class AppModel {
             posts = []
             blocks = []
             reports = []
-            suspensions = []
+            sharedTestimonies = []
             suspended = false
+            moderator = false
+            sharedReady = false
             remoteError = false
             return
         }
@@ -100,8 +104,10 @@ final class AppModel {
             posts = []
             blocks = []
             reports = []
-            suspensions = []
+            sharedTestimonies = []
             suspended = false
+            moderator = false
+            sharedReady = false
             remoteError = false
             return
         }
@@ -109,16 +115,26 @@ final class AppModel {
             let nextProfile = try await client.ensureProfile()
             profile = nextProfile
             session = await client.current()
-            suspended = try await client.loadOwnSuspension()
-            blocks = try await client.loadBlocks()
-            if nextProfile.isModerator {
-                reports = try await client.loadReports()
-                suspensions = try await client.loadSuspensions()
-            } else {
+            moderator = await client.loadIsModerator(profileRole: nextProfile.role)
+            suspended = false
+            do {
+                blocks = try await client.loadBlocks()
+                reports = moderator ? try await client.loadReports() : []
+                if nextProfile.acceptedTerms {
+                    posts = try await client.loadForum(moderator: moderator)
+                    sharedTestimonies = try await client.loadSharedTestimonies(moderator: moderator)
+                } else {
+                    posts = []
+                    sharedTestimonies = []
+                }
+                sharedReady = true
+            } catch RemoteFailure.schemaMissing {
+                blocks = []
                 reports = []
-                suspensions = []
+                posts = []
+                sharedTestimonies = []
+                sharedReady = false
             }
-            posts = nextProfile.acceptedTerms ? try await client.loadForum(moderator: nextProfile.isModerator) : []
             remoteError = false
         } catch {
             session = await client.current()
@@ -199,12 +215,18 @@ final class AppModel {
         showToast("Tu es déconnecté.")
     }
 
-    func deleteAccount() async -> String? {
+    func deleteAccount(mode: String) async -> String? {
         do {
-            try await client.deleteAccount()
+            try await client.deleteAccount(mode: mode)
             clearAccountState()
-            showToast("Ton compte a été supprimé. Tes souvenirs restent sur cet appareil.")
+            if mode == "delete" {
+                showToast("Compte supprimé. Tes messages publiés ne sont plus visibles. Tes souvenirs restent sur cet appareil.")
+            } else {
+                showToast("Compte supprimé. Tes messages restent, signés « \(SharedTable.departedName) ».")
+            }
             return nil
+        } catch RemoteFailure.schemaMissing {
+            return "La suppression du compte n'est pas encore activée sur le serveur."
         } catch {
             return (error as? RemoteFailure)?.french(auth: false) ?? "L'envoi n'a pas abouti. Réessaie."
         }
@@ -264,12 +286,23 @@ final class AppModel {
     }
 
     func removeContent(kind: String, id: String) async {
+        await moderate(kind: kind, id: id, status: "removed", author: true)
+    }
+
+    func publishSharedTestimony(title: String, text: String, category: String, occurredOn: String?) async -> String? {
+        let cleanTitle = French.cleanLine(title, max: 120)
+        let cleanBody = French.cleanText(text, max: 4000)
+        if cleanTitle.isEmpty || cleanBody.isEmpty { return "Le récit est incomplet." }
+        if Safety.isBlocked(cleanTitle) || Safety.isBlocked(cleanBody) { return blockedToast }
         do {
-            try await client.deleteContent(kind: kind, id: id)
+            try await client.publishSharedTestimony(title: cleanTitle, body: cleanBody, category: category, occurredOn: occurredOn)
             await refreshRemote()
-            showToast("Message supprimé.")
+            showToast("Récit partagé. Il reste aussi sur cet appareil, sans date de fin.")
+            return nil
+        } catch RemoteFailure.schemaMissing {
+            return "Le partage des témoignages arrive bientôt."
         } catch {
-            showToast((error as? RemoteFailure)?.french(auth: false) ?? "L'envoi n'a pas abouti. Réessaie.")
+            return (error as? RemoteFailure)?.french(auth: false) ?? "L'envoi n'a pas abouti. Réessaie."
         }
     }
 
@@ -282,9 +315,9 @@ final class AppModel {
         do {
             try await client.report(kind: kind, targetID: targetID, reason: text)
             await refreshRemote()
-            showToast(kind == "user"
-                ? "Signalement envoyé. Une relecture pourra suivre."
-                : "Signalement envoyé. Le message est retiré en attendant une relecture.")
+            showToast("Signalement envoyé. Le message reste visible tant qu'un modérateur ne le retire pas.")
+        } catch RemoteFailure.schemaMissing {
+            showToast("Le signalement arrive bientôt.")
         } catch {
             showToast((error as? RemoteFailure)?.french(auth: false) ?? "L'envoi n'a pas abouti. Réessaie.")
         }
@@ -310,31 +343,21 @@ final class AppModel {
         }
     }
 
-    func moderate(kind: String, id: String, status: String) async {
+    func moderate(kind: String, id: String, status: String, author: Bool = false) async {
         do {
-            try await client.setModeration(kind: kind, id: id, status: status)
+            try await client.setStatus(kind: kind, id: id, status: status)
             await refreshRemote()
-            showToast(status == "hidden" ? "Message retiré." : "Message rétabli.")
-        } catch {
-            showToast((error as? RemoteFailure)?.french(auth: false) ?? "L'envoi n'a pas abouti. Réessaie.")
-        }
-    }
-
-    func suspend(userID: String) async {
-        do {
-            try await client.suspend(userID: userID)
-            await refreshRemote()
-            showToast("Membre suspendu.")
-        } catch {
-            showToast((error as? RemoteFailure)?.french(auth: false) ?? "L'envoi n'a pas abouti. Réessaie.")
-        }
-    }
-
-    func unsuspend(userID: String) async {
-        do {
-            try await client.unsuspend(userID: userID)
-            await refreshRemote()
-            showToast("Suspension levée.")
+            if author {
+                showToast("Ton message n'est plus visible. Il ne s'efface pas tout seul : un modérateur peut encore le rétablir.")
+            } else if status == "hidden" {
+                showToast("Message masqué.")
+            } else if status == "removed" {
+                showToast("Message retiré. Il reste dans l'historique de modération.")
+            } else {
+                showToast("Message rétabli.")
+            }
+        } catch RemoteFailure.schemaMissing {
+            showToast("Cette action arrive bientôt.")
         } catch {
             showToast((error as? RemoteFailure)?.french(auth: false) ?? "L'envoi n'a pas abouti. Réessaie.")
         }
@@ -384,8 +407,10 @@ final class AppModel {
         posts = []
         blocks = []
         reports = []
-        suspensions = []
+        sharedTestimonies = []
         suspended = false
+        moderator = false
+        sharedReady = false
         remoteError = false
     }
 }

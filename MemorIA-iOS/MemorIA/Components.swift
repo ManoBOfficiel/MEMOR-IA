@@ -348,6 +348,7 @@ struct ClosedNote: View {
         case .empty, .ok:
             switch kind {
             case "forum": "Le forum partagé arrive bientôt"
+            case "share": "Les témoignages partagés arrivent bientôt"
             case "account": "Les comptes arrivent bientôt"
             default: "IA MEMORIA arrive bientôt"
             }
@@ -363,7 +364,9 @@ struct ClosedNote: View {
         case .empty, .ok:
             switch kind {
             case "forum":
-                "Les comptes et les messages entre membres seront ouverts quand le serveur sera connecté. En attendant, le livre d'or de chaque proche reste sur cet appareil."
+                "Les messages entre membres seront ouverts quand le serveur sera connecté. Ils sont prévus pour rester, sans date de fin. En attendant, le livre d'or de chaque proche reste sur cet appareil."
+            case "share":
+                "Quand le serveur sera prêt, un récit pourra être partagé. Il restera sans date de fin, sauf si tu le retires ou si un modérateur le retire. Ici, tes témoignages restent sur cet appareil."
             case "account":
                 "La création de compte sera ajoutée avec le serveur en ligne. Tes proches, tes souvenirs et le livre d'or restent enregistrés sur cet appareil."
             default:

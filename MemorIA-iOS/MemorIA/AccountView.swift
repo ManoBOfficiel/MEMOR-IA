@@ -151,28 +151,30 @@ struct AccountView: View {
         Card {
             Text("Modération")
                 .font(.system(size: 22, weight: .semibold, design: .serif))
-            Text("Signalements")
-                .font(.headline)
-            if app.reports.isEmpty {
+            Text("Cet espace n'est visible que pour les modérateurs. Les messages restent tant que tu ne les masques pas ou ne les retires pas.")
+                .font(.subheadline)
+                .foregroundStyle(MemoriaTheme.muted(scheme))
+            if !app.sharedReady {
+                Text("La modération en ligne arrive bientôt.")
+            } else if app.reports.isEmpty {
                 Text("Aucun signalement.")
                     .foregroundStyle(MemoriaTheme.muted(scheme))
             } else {
                 ForEach(app.reports) { report in
-                    Text("\(label(report.targetType)) · \(French.formatStamp(report.createdAt)) · \(report.reason)")
-                }
-            }
-            Text("Suspensions")
-                .font(.headline)
-            if app.suspensions.isEmpty {
-                Text("Aucune suspension.")
-                    .foregroundStyle(MemoriaTheme.muted(scheme))
-            } else {
-                ForEach(app.suspensions) { row in
-                    HStack {
-                        Text(row.displayName)
-                        Spacer()
-                        MemoriaButton(title: "Lever la suspension", kind: .secondary) {
-                            Task { await app.unsuspend(userID: row.userID) }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("\(label(report.targetType)) · \(French.formatStamp(report.createdAt)) · \(report.reason)")
+                        if report.targetType == SharedTable.post || report.targetType == SharedTable.reply || report.targetType == SharedTable.testimony {
+                            WrapLayout(spacing: 8) {
+                                MemoriaButton(title: "Masquer", kind: .secondary) {
+                                    Task { await app.moderate(kind: report.targetType, id: report.targetID, status: "hidden") }
+                                }
+                                MemoriaButton(title: "Retirer", kind: .danger) {
+                                    Task { await app.moderate(kind: report.targetType, id: report.targetID, status: "removed") }
+                                }
+                                MemoriaButton(title: "Rétablir", kind: .secondary) {
+                                    Task { await app.moderate(kind: report.targetType, id: report.targetID, status: "visible") }
+                                }
+                            }
                         }
                     }
                 }
@@ -185,23 +187,20 @@ struct AccountView: View {
         Card {
             Text("Supprimer mon compte")
                 .font(.system(size: 22, weight: .semibold, design: .serif))
-            Text("Le compte, le nom affiché et les messages du forum sont effacés. Les proches, souvenirs, livres d'or et témoignages restent sur cet iPhone.")
+            Text("Tes proches, souvenirs et témoignages sur cet iPhone restent. Pour les messages publiés, le choix par défaut est de les garder, signés « Membre parti ». Rien ne s'efface tout seul.")
             if !deleteError.isEmpty { FormErrorText(message: deleteError) }
             MemoriaButton(title: "Supprimer mon compte", kind: .danger) { confirmDelete = true }
         }
-        .alert("Supprimer ton compte ?", isPresented: $confirmDelete) {
-            Button("Supprimer le compte", role: .destructive) {
-                Task {
-                    if let error = await app.deleteAccount() {
-                        deleteError = error
-                    } else {
-                        deleteError = ""
-                    }
-                }
+        .confirmationDialog("Supprimer ton compte ?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Garder mes messages (« Membre parti »)") {
+                Task { await finishDelete(mode: "anonymize") }
+            }
+            Button("Retirer aussi mes messages", role: .destructive) {
+                Task { await finishDelete(mode: "delete") }
             }
             Button("Annuler", role: .cancel) {}
         } message: {
-            Text("Cette action retire le compte sur le serveur. Elle ne peut pas être annulée.")
+            Text("Par défaut, tes messages restent sans date de fin, sous le nom « Membre parti ». Tu peux aussi demander qu'ils ne soient plus visibles.")
         }
     }
 
@@ -243,9 +242,18 @@ struct AccountView: View {
         }
     }
 
+    private func finishDelete(mode: String) async {
+        if let error = await app.deleteAccount(mode: mode) {
+            deleteError = error
+        } else {
+            deleteError = ""
+        }
+    }
+
     private func label(_ type: String) -> String {
         switch type {
-        case "reply": "Réponse"
+        case SharedTable.reply: "Réponse"
+        case SharedTable.testimony: "Témoignage partagé"
         case "user": "Membre"
         default: "Message"
         }

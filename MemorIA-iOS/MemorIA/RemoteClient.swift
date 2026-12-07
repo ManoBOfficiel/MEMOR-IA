@@ -5,12 +5,13 @@ import Security
 enum RemoteFailure: Error {
     case notConfigured
     case transport
+    case schemaMissing
     case rejected(String)
 
     func french(auth: Bool) -> String {
         switch self {
-        case .notConfigured:
-            return "Cette partie reste fermée en attendant."
+        case .notConfigured, .schemaMissing:
+            return "Cette partie arrive bientôt."
         case .transport:
             return auth
                 ? "La connexion n'a pas abouti. Réessaie dans un instant."
@@ -40,7 +41,7 @@ struct ForumReply: Identifiable, Equatable, Sendable {
     var body: String
     var createdAt: Date
     var authorID: String
-    var moderationStatus: String
+    var status: String
     var authorName: String
 }
 
@@ -49,9 +50,36 @@ struct ForumPost: Identifiable, Equatable, Sendable {
     var body: String
     var createdAt: Date
     var authorID: String
-    var moderationStatus: String
+    var status: String
     var authorName: String
     var replies: [ForumReply]
+}
+
+struct SharedTestimony: Identifiable, Equatable, Sendable {
+    var id: String
+    var title: String
+    var body: String
+    var category: String
+    var authorID: String
+    var authorName: String
+    var status: String
+    var createdAt: Date
+    var occurredOn: String?
+}
+
+enum SharedTable {
+    static let post = "post"
+    static let reply = "reply"
+    static let testimony = "testimonies_shared"
+    static let departedName = "Membre parti"
+
+    static func name(for kind: String) -> String {
+        switch kind {
+        case reply: return "replies"
+        case testimony: return "testimonies_shared"
+        default: return "posts"
+        }
+    }
 }
 
 struct BlockRow: Identifiable, Equatable, Sendable {
@@ -211,26 +239,6 @@ actor RemoteClient {
         KeychainStore.remove(account: PKCE.account)
     }
 
-    func deleteAccount() async throws {
-        let token = try await accessToken()
-        let (data, status) = try await call(
-            method: "POST",
-            path: "/rest/v1/rpc/delete_own_account",
-            body: [String: String](),
-            token: token
-        )
-        if !(200...299).contains(status) {
-            let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-            let code = json["code"] as? String ?? ""
-            if code == "PGRST202" || status == 404 {
-                throw RemoteFailure.rejected("La suppression du compte n'est pas encore activée sur le serveur. Exécute une fois Supabase/delete_own_account.sql dans le SQL Editor.")
-            }
-            throw RemoteFailure.rejected(RemoteMessages.write(data: data))
-        }
-        session = nil
-        SessionVault.clear()
-    }
-
     func ensureProfile() async throws -> UserProfile {
         guard let session else { throw RemoteFailure.rejected("Reconnecte-toi.") }
         if let existing = try await loadProfile(id: session.userID) { return existing }
@@ -248,38 +256,54 @@ actor RemoteClient {
     }
 
     func loadProfile(id: String) async throws -> UserProfile? {
-        let data = try await rest(
-            method: "GET",
-            table: "profiles",
-            query: [
-                URLQueryItem(name: "select", value: "id,display_name,role,terms_accepted_at,terms_version"),
-                URLQueryItem(name: "id", value: "eq.\(id)"),
-                URLQueryItem(name: "limit", value: "1")
-            ]
-        )
-        return try RemoteJSON.rows(data).compactMap(RemoteJSON.profile).first
+        let columns = ["id,display_name,role,terms_accepted_at,terms_version", "id,display_name,terms_accepted_at,terms_version"]
+        var lastError: Error = RemoteFailure.transport
+        for select in columns {
+            do {
+                let data = try await rest(
+                    method: "GET",
+                    table: "profiles",
+                    query: [
+                        URLQueryItem(name: "select", value: select),
+                        URLQueryItem(name: "id", value: "eq.\(id)"),
+                        URLQueryItem(name: "limit", value: "1")
+                    ]
+                )
+                return try RemoteJSON.rows(data).compactMap(RemoteJSON.profile).first
+            } catch RemoteFailure.schemaMissing {
+                lastError = RemoteFailure.schemaMissing
+                continue
+            }
+        }
+        throw lastError
     }
 
-    func loadOwnSuspension() async throws -> Bool {
-        guard let session else { return false }
-        let data = try await rest(
-            method: "GET",
-            table: "suspensions",
-            query: [
-                URLQueryItem(name: "select", value: "user_id"),
-                URLQueryItem(name: "user_id", value: "eq.\(session.userID)"),
-                URLQueryItem(name: "limit", value: "1")
-            ]
-        )
-        return try !RemoteJSON.rows(data).isEmpty
+    func loadIsModerator(profileRole: String?) async -> Bool {
+        guard let session else { return profileRole == "moderator" }
+        do {
+            let data = try await rest(
+                method: "GET",
+                table: "moderators",
+                query: [
+                    URLQueryItem(name: "select", value: "user_id"),
+                    URLQueryItem(name: "user_id", value: "eq.\(session.userID)"),
+                    URLQueryItem(name: "limit", value: "1")
+                ]
+            )
+            return try !RemoteJSON.rows(data).isEmpty
+        } catch RemoteFailure.schemaMissing {
+            return profileRole == "moderator"
+        } catch {
+            return profileRole == "moderator"
+        }
     }
 
     func loadForum(moderator: Bool) async throws -> [ForumPost] {
         guard let session else { throw RemoteFailure.rejected("Reconnecte-toi.") }
         let filter = moderator
-            ? "(moderation_status.eq.visible,moderation_status.eq.flagged,moderation_status.eq.hidden)"
-            : "(moderation_status.eq.visible,moderation_status.eq.flagged,author_id.eq.\(session.userID))"
-        let select = "id,body,created_at,author_id,moderation_status,author:profiles!posts_author_id_fkey(display_name),replies(id,body,created_at,author_id,moderation_status,author:profiles!replies_author_id_fkey(display_name))"
+            ? "(status.eq.visible,status.eq.hidden,status.eq.removed)"
+            : "(status.eq.visible,author_id.eq.\(session.userID))"
+        let select = "id,body,created_at,author_id,status,author:profiles(display_name),replies(id,body,created_at,author_id,status,author:profiles(display_name))"
         let data = try await rest(
             method: "GET",
             table: "posts",
@@ -287,10 +311,28 @@ actor RemoteClient {
                 URLQueryItem(name: "select", value: select),
                 URLQueryItem(name: "or", value: filter),
                 URLQueryItem(name: "order", value: "created_at.desc"),
-                URLQueryItem(name: "limit", value: "40")
+                URLQueryItem(name: "limit", value: "200")
             ]
         )
         return try RemoteJSON.posts(from: data)
+    }
+
+    func loadSharedTestimonies(moderator: Bool) async throws -> [SharedTestimony] {
+        guard let session else { throw RemoteFailure.rejected("Reconnecte-toi.") }
+        let filter = moderator
+            ? "(status.eq.visible,status.eq.hidden,status.eq.removed)"
+            : "(status.eq.visible,author_id.eq.\(session.userID))"
+        let data = try await rest(
+            method: "GET",
+            table: "testimonies_shared",
+            query: [
+                URLQueryItem(name: "select", value: "id,title,body,category,author_id,status,created_at,occurred_on,author:profiles(display_name)"),
+                URLQueryItem(name: "or", value: filter),
+                URLQueryItem(name: "order", value: "created_at.desc"),
+                URLQueryItem(name: "limit", value: "200")
+            ]
+        )
+        return try RemoteJSON.sharedTestimonies(from: data)
     }
 
     func loadBlocks() async throws -> [BlockRow] {
@@ -313,22 +355,10 @@ actor RemoteClient {
             query: [
                 URLQueryItem(name: "select", value: "id,target_type,target_id,reason,created_at,reporter_id"),
                 URLQueryItem(name: "order", value: "created_at.desc"),
-                URLQueryItem(name: "limit", value: "30")
+                URLQueryItem(name: "limit", value: "100")
             ]
         )
         return try RemoteJSON.reports(from: data)
-    }
-
-    func loadSuspensions() async throws -> [SuspensionRow] {
-        let data = try await rest(
-            method: "GET",
-            table: "suspensions",
-            query: [
-                URLQueryItem(name: "select", value: "user_id,reason,created_at,person:profiles!suspensions_user_id_fkey(display_name)"),
-                URLQueryItem(name: "order", value: "created_at.desc")
-            ]
-        )
-        return try RemoteJSON.suspensions(from: data)
     }
 
     func acceptTerms() async throws {
@@ -361,7 +391,7 @@ actor RemoteClient {
         _ = try await rest(
             method: "POST",
             table: "posts",
-            body: ["author_id": session.userID, "body": body],
+            body: ["author_id": session.userID, "body": body, "status": "visible"],
             prefer: "return=minimal"
         )
     }
@@ -371,17 +401,37 @@ actor RemoteClient {
         _ = try await rest(
             method: "POST",
             table: "replies",
-            body: ["author_id": session.userID, "post_id": postID, "body": body],
+            body: ["author_id": session.userID, "post_id": postID, "body": body, "status": "visible"],
             prefer: "return=minimal"
         )
     }
 
-    func deleteContent(kind: String, id: String) async throws {
-        let table = kind == "reply" ? "replies" : "posts"
+    func publishSharedTestimony(title: String, body: String, category: String, occurredOn: String?) async throws {
+        guard let session else { throw RemoteFailure.rejected("Reconnecte-toi.") }
+        var payload: [String: Any] = [
+            "author_id": session.userID,
+            "title": title,
+            "body": body,
+            "category": category,
+            "status": "visible"
+        ]
+        if let occurredOn, !occurredOn.isEmpty {
+            payload["occurred_on"] = occurredOn
+        }
         _ = try await rest(
-            method: "DELETE",
-            table: table,
+            method: "POST",
+            table: "testimonies_shared",
+            body: payload,
+            prefer: "return=minimal"
+        )
+    }
+
+    func setStatus(kind: String, id: String, status: String) async throws {
+        _ = try await rest(
+            method: "PATCH",
+            table: SharedTable.name(for: kind),
             query: [URLQueryItem(name: "id", value: "eq.\(id)")],
+            body: ["status": status],
             prefer: "return=minimal"
         )
     }
@@ -424,38 +474,24 @@ actor RemoteClient {
         )
     }
 
-    func setModeration(kind: String, id: String, status: String) async throws {
-        let table = kind == "reply" ? "replies" : "posts"
-        _ = try await rest(
-            method: "PATCH",
-            table: table,
-            query: [URLQueryItem(name: "id", value: "eq.\(id)")],
-            body: ["moderation_status": status],
-            prefer: "return=minimal"
-        )
-    }
-
-    func suspend(userID: String) async throws {
-        guard let session else { throw RemoteFailure.rejected("Reconnecte-toi.") }
-        _ = try await rest(
+    func deleteAccount(mode: String) async throws {
+        let token = try await accessToken()
+        let (data, status) = try await call(
             method: "POST",
-            table: "suspensions",
-            body: [
-                "user_id": userID,
-                "suspended_by": session.userID,
-                "reason": "Suspension par la modération"
-            ],
-            prefer: "return=minimal"
+            path: "/rest/v1/rpc/delete_own_account",
+            body: ["mode": mode == "delete" ? "delete" : "anonymize"],
+            token: token
         )
-    }
-
-    func unsuspend(userID: String) async throws {
-        _ = try await rest(
-            method: "DELETE",
-            table: "suspensions",
-            query: [URLQueryItem(name: "user_id", value: "eq.\(userID)")],
-            prefer: "return=minimal"
-        )
+        if !(200...299).contains(status) {
+            let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            let code = json["code"] as? String ?? ""
+            if code == "PGRST202" || status == 404 || RemoteMessages.isMissingSchema(data) {
+                throw RemoteFailure.schemaMissing
+            }
+            throw RemoteFailure.rejected(RemoteMessages.write(data: data))
+        }
+        session = nil
+        SessionVault.clear()
     }
 
     func sendChat(messages: [[String: String]]) async -> MemoriaReply {
@@ -504,6 +540,9 @@ actor RemoteClient {
             prefer: prefer
         )
         if !(200...299).contains(status) {
+            if RemoteMessages.isMissingSchema(data) {
+                throw RemoteFailure.schemaMissing
+            }
             throw RemoteFailure.rejected(RemoteMessages.write(data: data))
         }
         return data
@@ -761,6 +800,19 @@ enum RemoteMessages {
         return "L'envoi n'a pas abouti. Réessaie."
     }
 
+    static func isMissingSchema(_ data: Data) -> Bool {
+        let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        let code = string(json["code"]) ?? ""
+        if ["PGRST204", "PGRST205", "42P01", "42703"].contains(code) { return true }
+        let msg = [
+            string(json["message"]),
+            string(json["details"]),
+            string(json["hint"]),
+            string(json["error"])
+        ].compactMap { $0 }.joined(separator: " ").lowercased()
+        return msg.contains("schema cache") || msg.contains("does not exist") || msg.contains("could not find")
+    }
+
     private static func string(_ value: Any?) -> String? {
         if let text = value as? String { return text }
         if let number = value as? Int { return String(number) }
@@ -779,12 +831,11 @@ enum RemoteJSON {
 
     static func profile(_ row: [String: Any]) -> UserProfile? {
         guard let id = row["id"] as? String,
-              let name = row["display_name"] as? String,
-              let role = row["role"] as? String else { return nil }
+              let name = row["display_name"] as? String else { return nil }
         return UserProfile(
             id: id,
             displayName: name,
-            role: role,
+            role: row["role"] as? String ?? "member",
             termsAcceptedAt: APIDate.parse(row["terms_accepted_at"] as? String),
             termsVersion: row["terms_version"] as? String
         )
@@ -798,7 +849,6 @@ enum RemoteJSON {
         guard let id = row["id"] as? String,
               let body = row["body"] as? String,
               let authorID = row["author_id"] as? String,
-              let status = row["moderation_status"] as? String,
               let created = APIDate.parse(row["created_at"] as? String) else { return nil }
         let replies = (row["replies"] as? [[String: Any]] ?? []).compactMap(reply).sorted { $0.createdAt < $1.createdAt }
         return ForumPost(
@@ -806,7 +856,7 @@ enum RemoteJSON {
             body: body,
             createdAt: created,
             authorID: authorID,
-            moderationStatus: status,
+            status: row["status"] as? String ?? "visible",
             authorName: displayName(row["author"]) ?? "Membre",
             replies: replies
         )
@@ -816,16 +866,37 @@ enum RemoteJSON {
         guard let id = row["id"] as? String,
               let body = row["body"] as? String,
               let authorID = row["author_id"] as? String,
-              let status = row["moderation_status"] as? String,
               let created = APIDate.parse(row["created_at"] as? String) else { return nil }
         return ForumReply(
             id: id,
             body: body,
             createdAt: created,
             authorID: authorID,
-            moderationStatus: status,
+            status: row["status"] as? String ?? "visible",
             authorName: displayName(row["author"]) ?? "Membre"
         )
+    }
+
+    static func sharedTestimonies(from data: Data) throws -> [SharedTestimony] {
+        try rows(data).compactMap { row in
+            guard let id = row["id"] as? String,
+                  let title = row["title"] as? String,
+                  let body = row["body"] as? String,
+                  let category = row["category"] as? String,
+                  let authorID = row["author_id"] as? String,
+                  let created = APIDate.parse(row["created_at"] as? String) else { return nil }
+            return SharedTestimony(
+                id: id,
+                title: title,
+                body: body,
+                category: category,
+                authorID: authorID,
+                authorName: displayName(row["author"]) ?? "Membre",
+                status: row["status"] as? String ?? "visible",
+                createdAt: created,
+                occurredOn: row["occurred_on"] as? String
+            )
+        }
     }
 
     static func blocks(from data: Data) throws -> [BlockRow] {

@@ -38,6 +38,7 @@ struct TestimonyFlow: View {
 }
 
 struct TestimonyListView: View {
+    @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var scheme
     @Query(sort: \Testimony.updatedAt, order: .reverse) private var testimonies: [Testimony]
     let onAdd: () -> Void
@@ -97,6 +98,64 @@ struct TestimonyListView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                }
+            }
+            sharedSection
+        }
+    }
+
+    private var visibleShared: [SharedTestimony] {
+        app.sharedTestimonies.filter { item in
+            if app.hiddenAuthorIDs.contains(item.authorID), item.authorID != app.session?.userID, !app.isModerator {
+                return false
+            }
+            let masked = item.status == "hidden" || item.status == "removed"
+            if masked, item.authorID != app.session?.userID, !app.isModerator {
+                return false
+            }
+            return true
+        }
+    }
+
+    @ViewBuilder
+    private var sharedSection: some View {
+        Text("Témoignages partagés")
+            .font(.system(size: 22, weight: .semibold, design: .serif))
+        Text("Les récits publiés ici restent, sans date de fin. Chacun peut signaler ou bloquer. Seul un modérateur retire ce qui pose problème.")
+            .font(.subheadline)
+            .foregroundStyle(MemoriaTheme.muted(scheme))
+        if app.configStatus != .ok || !app.sharedReady {
+            ClosedNote(kind: "share", status: app.configStatus == .ok ? .empty : app.configStatus)
+        } else if app.session == nil {
+            LoginPrompt(fromChat: false) { app.open(.account) }
+        } else if !app.termsOK {
+            Text("Accepte les règles dans l'onglet Forum pour lire et publier les témoignages partagés.")
+                .foregroundStyle(MemoriaTheme.muted(scheme))
+        } else if visibleShared.isEmpty {
+            Card {
+                Text("Aucun témoignage partagé pour le moment.")
+            }
+        } else {
+            ForEach(visibleShared) { item in
+                Card {
+                    Text(item.category)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(MemoriaTheme.accentText(scheme))
+                    Text(item.title).font(.body.weight(.bold))
+                    Text("\(item.authorName) · \(French.formatStamp(item.createdAt))")
+                        .font(.subheadline)
+                        .foregroundStyle(MemoriaTheme.muted(scheme))
+                    if item.status == "hidden" || item.status == "removed" {
+                        Text(item.status == "hidden" ? "Masqué" : "Retiré")
+                            .font(.caption.weight(.bold))
+                    }
+                    Text(item.body)
+                    SharedItemActions(
+                        authorID: item.authorID,
+                        kind: SharedTable.testimony,
+                        itemID: item.id,
+                        status: item.status
+                    )
                 }
             }
         }
@@ -159,6 +218,20 @@ struct TestimonyDetailView: View {
                             }
                         }
                     }
+                    if app.configStatus != .ok || !app.sharedReady {
+                        Text("Le partage avec les autres membres arrive bientôt. Ce récit reste sur cet appareil.")
+                            .font(.subheadline)
+                            .foregroundStyle(MemoriaTheme.muted(scheme))
+                    } else if app.session == nil {
+                        MemoriaButton(title: "Se connecter pour partager", kind: .secondary) { app.open(.account) }
+                    } else {
+                        MemoriaButton(title: "Partager ce récit", kind: .secondary) {
+                            Task { await share(item) }
+                        }
+                        Text("Le texte partagé reste sans date de fin. La photo et l'audio restent sur cet appareil.")
+                            .font(.subheadline)
+                            .foregroundStyle(MemoriaTheme.muted(scheme))
+                    }
                     WrapLayout(spacing: 8) {
                         MemoriaButton(title: "Modifier", kind: .secondary) {
                             player.stop()
@@ -186,6 +259,17 @@ struct TestimonyDetailView: View {
             if let viewer {
                 PhotoViewer(image: viewer) { self.viewer = nil }
             }
+        }
+    }
+
+    private func share(_ item: Testimony) async {
+        if let error = await app.publishSharedTestimony(
+            title: item.title,
+            text: item.text,
+            category: item.category,
+            occurredOn: item.occurredOn
+        ) {
+            app.showToast(error)
         }
     }
 

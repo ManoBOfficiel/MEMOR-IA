@@ -274,13 +274,6 @@ enum Library {
     static func addChat(role: String, content: String, crisis: Bool, context: ModelContext) throws -> ChatTurn {
         let row = ChatTurn(role: role, content: French.cleanText(content, max: 4000), crisis: crisis)
         context.insert(row)
-        let rows = fetched(ChatTurn.self, context).sorted { $0.createdAt < $1.createdAt }
-        let overflow = rows.count - 200
-        if overflow > 0 {
-            for extra in rows.prefix(overflow) where extra.uuid != row.uuid {
-                context.delete(extra)
-            }
-        }
         try context.save()
         return row
     }

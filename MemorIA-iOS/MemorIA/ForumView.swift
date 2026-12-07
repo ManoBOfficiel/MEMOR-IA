@@ -4,8 +4,9 @@ private let reportReasons = ["Message blessant", "Haine ou insulte", "Spam", "Us
 
 private let forumRules = [
     "Tu publies en ton nom de membre. Pas d'insultes, de haine, de harcèlement ni de contenu trompeur.",
-    "Tu peux signaler un message et bloquer un membre. Un message signalé est retiré de la vue publique en attendant une relecture.",
-    "L'équipe Memor'ia peut masquer un contenu et suspendre un compte.",
+    "Les messages publiés sont conservés sans limite de durée. Ils ne disparaissent pas tout seuls.",
+    "Un message n'est retiré que si son auteur le supprime, ou si un modérateur le masque ou le retire.",
+    "Tu peux signaler un message et bloquer un membre. Un signalement ne l'efface pas.",
     "Memor'ia n'est pas un service médical ni un espace d'urgence. En cas de détresse : 3114. En cas d'urgence : 112.",
     "Les proches, souvenirs et livres d'or restent sur ton appareil. Les messages du forum sont partagés avec les membres connectés."
 ]
@@ -18,8 +19,6 @@ struct ForumView: View {
     @State private var replyDrafts: [String: String] = [:]
     @State private var replyErrors: [String: String] = [:]
     @State private var openReply: String?
-    @State private var report: ReportRequest?
-    @State private var confirm: ConfirmStep?
 
     var body: some View {
         MemoriaScreen(eyebrow: "Communauté", title: "Forum") {
@@ -29,6 +28,9 @@ struct ForumView: View {
                 ServerProblemCard { Task { await app.retry() } }
             } else if app.session == nil {
                 LoginPrompt(fromChat: false) { app.open(.account) }
+            } else if !app.sharedReady {
+                ClosedNote(kind: "forum", status: .empty)
+                MemoriaButton(title: "Se déconnecter", kind: .secondary) { Task { await app.signOut() } }
             } else if app.remoteError || app.profile == nil {
                 ServerProblemCard { Task { await app.retry() } }
                 MemoriaButton(title: "Se déconnecter", kind: .secondary) { Task { await app.signOut() } }
@@ -39,35 +41,13 @@ struct ForumView: View {
             }
         }
         .refreshable { await app.refreshRemote() }
-        .sheet(item: $report) { request in
-            ReportSheet(request: request)
-        }
-        .alert(
-            confirm?.title ?? "Confirmation",
-            isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })
-        ) {
-            if confirm?.danger == true {
-                Button(confirm?.confirm ?? "Continuer", role: .destructive) {
-                    confirm?.perform()
-                    confirm = nil
-                }
-            } else {
-                Button(confirm?.confirm ?? "Continuer") {
-                    confirm?.perform()
-                    confirm = nil
-                }
-            }
-            Button("Annuler", role: .cancel) { confirm = nil }
-        } message: {
-            Text(confirm?.message ?? "")
-        }
     }
 
     private var forumBody: some View {
         VStack(alignment: .leading, spacing: 14) {
             Card {
                 Text("Échange avec des personnes du monde entier autour de la mémoire.")
-                Text("Les messages interdits sont refusés automatiquement avant publication.")
+                Text("Les messages restent, sans date de fin. Seul leur auteur ou un modérateur peut les retirer.")
                     .font(.subheadline)
                     .foregroundStyle(MemoriaTheme.muted(scheme))
             }
@@ -121,17 +101,19 @@ struct ForumView: View {
 
     private func postCard(_ post: ForumPost) -> some View {
         Card {
-            postHead(name: post.authorName, date: post.createdAt, status: post.moderationStatus)
+            postHead(name: post.authorName, date: post.createdAt, status: post.status)
             Text(post.body)
-            actions(authorID: post.authorID, kind: "post", id: post.id, status: post.moderationStatus, canReply: true)
+            SharedItemActions(authorID: post.authorID, kind: SharedTable.post, itemID: post.id, status: post.status, replyTitle: "Répondre") {
+                openReply = openReply == post.id ? nil : post.id
+            }
             let replies = visibleReplies(post)
             if !replies.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(replies) { reply in
                         VStack(alignment: .leading, spacing: 8) {
-                            postHead(name: reply.authorName, date: reply.createdAt, status: reply.moderationStatus)
+                            postHead(name: reply.authorName, date: reply.createdAt, status: reply.status)
                             Text(reply.body)
-                            actions(authorID: reply.authorID, kind: "reply", id: reply.id, status: reply.moderationStatus, canReply: false)
+                            SharedItemActions(authorID: reply.authorID, kind: SharedTable.reply, itemID: reply.id, status: reply.status)
                         }
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -157,8 +139,8 @@ struct ForumView: View {
             Text(French.formatStamp(date))
                 .font(.subheadline)
                 .foregroundStyle(MemoriaTheme.muted(scheme))
-            if status == "flagged" || status == "hidden" {
-                Text(status == "flagged" ? "En revue" : "Retiré")
+            if status == "hidden" || status == "removed" {
+                Text(status == "hidden" ? "Masqué" : "Retiré")
                     .font(.caption.weight(.bold))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
@@ -168,67 +150,9 @@ struct ForumView: View {
         }
     }
 
-    private func actions(authorID: String, kind: String, id: String, status: String, canReply: Bool) -> some View {
-        let mine = authorID == app.session?.userID
-        let hiding = status != "hidden"
-        let alreadySuspended = app.suspensions.contains { $0.userID == authorID }
-        return WrapLayout(spacing: 8) {
-            if canReply && !app.suspended {
-                MemoriaButton(title: "Répondre", kind: .secondary) {
-                    openReply = openReply == id ? nil : id
-                }
-            }
-            if mine {
-                MemoriaButton(title: "Supprimer", kind: .danger) {
-                    confirm = ConfirmStep(
-                        title: "Supprimer ce message ?",
-                        message: "Il sera retiré pour tout le monde.",
-                        confirm: "Supprimer",
-                        danger: true
-                    ) { Task { await app.removeContent(kind: kind, id: id) } }
-                }
-            } else if !app.suspended {
-                MemoriaButton(title: "Signaler", kind: .ghost) {
-                    report = ReportRequest(kind: kind, targetID: id)
-                }
-                MemoriaButton(title: "Signaler le membre", kind: .ghost) {
-                    report = ReportRequest(kind: "user", targetID: authorID)
-                }
-                MemoriaButton(title: "Bloquer", kind: .ghost) {
-                    confirm = ConfirmStep(
-                        title: "Bloquer ce membre ?",
-                        message: "Tu ne verras plus ses messages, et cette personne ne pourra plus répondre aux tiens.",
-                        confirm: "Bloquer",
-                        danger: true
-                    ) { Task { await app.block(userID: authorID) } }
-                }
-                if app.isModerator {
-                    MemoriaButton(title: hiding ? "Retirer" : "Rétablir", kind: .secondary) {
-                        confirm = ConfirmStep(
-                            title: hiding ? "Retirer ce message ?" : "Laisser ce message visible ?",
-                            message: hiding ? "Il ne sera plus visible dans le forum." : "Il réapparaîtra pour les membres.",
-                            confirm: hiding ? "Retirer" : "Rétablir",
-                            danger: hiding
-                        ) { Task { await app.moderate(kind: kind, id: id, status: hiding ? "hidden" : "visible") } }
-                    }
-                    if !alreadySuspended {
-                        MemoriaButton(title: "Suspendre", kind: .danger) {
-                            confirm = ConfirmStep(
-                                title: "Suspendre ce membre ?",
-                                message: "Cette personne ne pourra plus publier tant que la suspension n'est pas levée.",
-                                confirm: "Suspendre",
-                                danger: true
-                            ) { Task { await app.suspend(userID: authorID) } }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     private func visibleReplies(_ post: ForumPost) -> [ForumReply] {
         post.replies.filter { reply in
-            let masked = reply.moderationStatus == "hidden" || reply.moderationStatus == "flagged"
+            let masked = reply.status == "hidden" || reply.status == "removed"
             if masked && reply.authorID != app.session?.userID && !app.isModerator { return false }
             if app.hiddenAuthorIDs.contains(reply.authorID) && reply.authorID != app.session?.userID && !app.isModerator { return false }
             return true
@@ -271,6 +195,93 @@ struct ForumView: View {
             replyDrafts[id] = ""
             replyErrors[id] = ""
             openReply = nil
+        }
+    }
+}
+
+struct SharedItemActions: View {
+    @Environment(AppModel.self) private var app
+    let authorID: String
+    let kind: String
+    let itemID: String
+    let status: String
+    var replyTitle: String? = nil
+    var onReply: (() -> Void)? = nil
+    @State private var report: ReportRequest?
+    @State private var confirm: ConfirmStep?
+
+    var body: some View {
+        WrapLayout(spacing: 8) {
+            if let onReply, let replyTitle {
+                MemoriaButton(title: replyTitle, kind: .secondary, action: onReply)
+            }
+            if authorID == app.session?.userID {
+                MemoriaButton(title: "Supprimer", kind: .danger) {
+                    confirm = ConfirmStep(
+                        title: "Retirer ton message ?",
+                        message: "Il ne sera plus visible. Il ne s'efface pas tout seul : un modérateur peut encore le rétablir.",
+                        confirm: "Retirer",
+                        danger: true
+                    ) { Task { await app.removeContent(kind: kind, id: itemID) } }
+                }
+            } else {
+                MemoriaButton(title: "Signaler", kind: .ghost) {
+                    report = ReportRequest(kind: kind, targetID: itemID)
+                }
+                MemoriaButton(title: "Bloquer", kind: .ghost) {
+                    confirm = ConfirmStep(
+                        title: "Bloquer ce membre ?",
+                        message: "Tu ne verras plus ses messages, et cette personne ne pourra plus répondre aux tiens.",
+                        confirm: "Bloquer",
+                        danger: true
+                    ) { Task { await app.block(userID: authorID) } }
+                }
+            }
+            if app.isModerator {
+                if status != "hidden" {
+                    MemoriaButton(title: "Masquer", kind: .secondary) {
+                        ask(status: "hidden", title: "Masquer ce message ?", message: "Il disparaît du fil public. Il n'est pas détruit.", confirm: "Masquer", danger: false)
+                    }
+                }
+                if status != "removed" {
+                    MemoriaButton(title: "Retirer", kind: .danger) {
+                        ask(status: "removed", title: "Retirer ce message ?", message: "Il n'est plus visible. Il reste dans l'historique de modération.", confirm: "Retirer", danger: true)
+                    }
+                }
+                if status != "visible" {
+                    MemoriaButton(title: "Rétablir", kind: .secondary) {
+                        ask(status: "visible", title: "Rétablir ce message ?", message: "Il redevient visible pour les membres.", confirm: "Rétablir", danger: false)
+                    }
+                }
+            }
+        }
+        .sheet(item: $report) { request in
+            ReportSheet(request: request)
+        }
+        .alert(
+            confirm?.title ?? "Confirmation",
+            isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })
+        ) {
+            if confirm?.danger == true {
+                Button(confirm?.confirm ?? "Continuer", role: .destructive) {
+                    confirm?.perform()
+                    confirm = nil
+                }
+            } else {
+                Button(confirm?.confirm ?? "Continuer") {
+                    confirm?.perform()
+                    confirm = nil
+                }
+            }
+            Button("Annuler", role: .cancel) { confirm = nil }
+        } message: {
+            Text(confirm?.message ?? "")
+        }
+    }
+
+    private func ask(status: String, title: String, message: String, confirm label: String, danger: Bool) {
+        confirm = ConfirmStep(title: title, message: message, confirm: label, danger: danger) {
+            Task { await app.moderate(kind: kind, id: itemID, status: status) }
         }
     }
 }
