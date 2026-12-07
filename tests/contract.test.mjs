@@ -36,11 +36,17 @@ test("le serveur et le client partagent les mêmes garde-fous", () => {
   const terms = [...banned[1].matchAll(/'([^']+)'/g)].map((item) => item[1]);
   assert.deepEqual(terms, [...BANNED_TERMS]);
   assert.match(schema, /enable row level security/);
-  assert.match(schema, /terms_version = '2026-12'/);
+  assert.match(schema, /terms_version = '2026-12-07'/);
+  const migration = readFileSync(new URL("../supabase/migrations/20261207120000_permanent_moderation.sql", import.meta.url), "utf8");
+  assert.match(migration, /create table if not exists public\.moderators/);
+  assert.match(migration, /delete_my_account/);
+  assert.match(migration, /Membre parti/);
+  assert.match(migration, /guestbook_entries/);
+  assert.doesNotMatch(migration, /pg_cron/);
 });
 
 test("le cache du service worker couvre les fichiers servis", () => {
-  assert.match(worker, /memoria-pwa-v3/);
+  assert.match(worker, /memoria-pwa-v4/);
   assert.doesNotMatch(worker, /memoria-pwa-v1/);
   for (const file of ["index.html", "styles.css", "app.js", "config.js", "safety.js", "storage.js", "remote.js", "manifest.webmanifest"]) {
     assert.match(worker, new RegExp(file.replace(".", "\\.")));

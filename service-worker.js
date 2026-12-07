@@ -1,4 +1,4 @@
-const CACHE = "memoria-pwa-v3";
+const CACHE = "memoria-pwa-v4";
 const FILES = [
   "./",
   "./index.html",

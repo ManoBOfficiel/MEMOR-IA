@@ -11,7 +11,7 @@ export const MEMORIA_CONFIG = {
 
 export const SUPABASE_JS_URL = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/+esm";
 
-export const TERMS_VERSION = "2026-12";
+export const TERMS_VERSION = "2026-12-07";
 
 export function jwtPayload(key) {
   try {

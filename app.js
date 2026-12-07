@@ -7,7 +7,11 @@ import {
   getSupabase,
   loadBlocks,
   loadForum,
+  loadGuestbookEntries,
+  loadRemovedContent,
   loadTestimonies,
+  deleteMyAccount,
+  publishGuestbook,
   publishTestimony,
   setTestimonyThanksRemote,
   testimonyAudioUrl,
@@ -33,6 +37,7 @@ import {
   addChatMessage,
   clearChat,
   deleteGuestbook,
+  attachGuestbookShare,
   attachTestimonyShare,
   deleteLovedOne,
   deleteMemory,
@@ -80,6 +85,8 @@ const state = {
 
 let library = { lovedOnes: [], memories: [], guestbook: [], chat: [], testimonies: [] };
 let communityTestimonies = [];
+let sharedGuestbook = [];
+let removedItems = [];
 let sessionUser = null;
 let profile = null;
 let supabase = null;
@@ -285,6 +292,7 @@ function screenMeta() {
     case "testimony-form": return { title: state.editId ? "Modifier le témoignage" : "Nouveau témoignage", eyebrow: "Témoignages", back: "testimonies", tab: "testimonies" };
     case "chat": return { title: "IA MEMORIA", eyebrow: "Présence douce", back: null, tab: "chat" };
     case "forum": return { title: "Forum", eyebrow: "Communauté", back: null, tab: "forum" };
+    case "moderation": return { title: "Modération", eyebrow: "Réservé", back: "account", tab: "account" };
     case "account": return { title: "Compte", eyebrow: "Memor'ia", back: null, tab: "account" };
     default: return { title: "Accueil", eyebrow: "Memor'ia", back: null, tab: "home" };
   }
@@ -440,6 +448,7 @@ function renderScreen() {
     case "testimony-form": return renderTestimonyForm();
     case "chat": return renderChat();
     case "forum": return renderForum();
+    case "moderation": return renderModeration();
     case "account": return renderAccount();
     default: return renderHome();
   }
@@ -563,7 +572,8 @@ function renderPerson() {
     ]),
     h("section", { class: "stack" }, [
       h("h2", { text: "Livre d'or" }),
-      h("p", { class: "meta", text: "Un livre d'or conservé sur cet appareil, pour cette personne." }),
+      h("p", { class: "meta", text: "Le livre d'or de cet appareil reste ici. Un hommage partagé, lui, est conservé sans date de fin." }),
+      sharedGuestbookFor(person).length ? h("div", { class: "stack" }, sharedGuestbookFor(person).map(sharedGuestCard)) : null,
       guestForm(editing),
       notes.length
         ? notes.map((note) => h("article", { class: "card stack", id: `guest-${note.id}` }, [
@@ -574,7 +584,11 @@ function renderPerson() {
           h("p", { text: note.message }),
           h("div", { class: "row-actions" }, [
             h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "edit-guest", id: note.id }, text: "Modifier" }),
-            h("button", { type: "button", class: "btn btn-danger", dataset: { action: "delete-guest", id: note.id }, text: "Supprimer" })
+            h("button", { type: "button", class: "btn btn-danger", dataset: { action: "delete-guest", id: note.id }, text: "Supprimer" }),
+            canShare() && !note.sharedId
+              ? h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "share-guestbook", id: note.id }, text: "Partager" })
+              : null,
+            note.sharedId ? h("span", { class: "badge", text: "Partagé" }) : null
           ])
         ]))
         : h("article", { class: "card" }, [h("p", { text: "Les hommages et les souvenirs partagés apparaîtront ici." })])
@@ -950,7 +964,7 @@ function canShare() {
 }
 
 function communitySection() {
-  if (!(state.configStatus === "ok" && sessionUser && termsOk() && state.testimonyRemote !== "schema")) return null;
+  if (state.configStatus !== "ok" || !supabase || state.testimonyRemote === "schema") return null;
   const rows = filteredStories(communityTestimonies, (item) => item.category)
     .filter((item) => !hiddenAuthors().has(item.author_id) || item.author_id === sessionUser.id || isMod());
   return h("section", { class: "stack" }, [
@@ -962,12 +976,12 @@ function communitySection() {
 }
 
 function communityTestimonyCard(item) {
-  const mine = item.author_id === sessionUser.id;
+  const mine = Boolean(sessionUser && item.author_id === sessionUser.id);
   const reactions = item.testimony_reactions || [];
-  const thanked = reactions.some((row) => row.user_id === sessionUser.id);
+  const thanked = Boolean(sessionUser && reactions.some((row) => row.user_id === sessionUser.id));
   const audio = item.audio_path ? remoteAudioUrls.get(item.audio_path) : "";
   const actions = [
-    !state.suspended ? h("button", {
+    sessionUser && !state.suspended ? h("button", {
       type: "button",
       class: thanked ? "btn btn-primary" : "btn btn-secondary",
       "aria-pressed": thanked ? "true" : "false",
@@ -977,16 +991,15 @@ function communityTestimonyCard(item) {
   ];
   if (mine) {
     actions.push(h("button", { type: "button", class: "btn btn-danger", dataset: { action: "delete-content", kind: "testimony", id: item.id }, text: "Supprimer" }));
+  } else if (!sessionUser) {
+    actions.push(h("button", { type: "button", class: "btn btn-ghost", dataset: { action: "go", screen: "account" }, text: "Signaler" }));
   } else if (!state.suspended) {
     actions.push(h("button", { type: "button", class: "btn btn-ghost", dataset: { action: "report", kind: "testimony", id: item.id }, text: "Signaler" }));
     actions.push(h("button", { type: "button", class: "btn btn-ghost", dataset: { action: "block", id: item.author_id }, text: "Bloquer" }));
     if (isMod()) {
-      actions.push(h("button", {
-        type: "button",
-        class: "btn btn-secondary",
-        dataset: { action: "moderate", kind: "testimony", id: item.id, status: item.moderation_status === "hidden" ? "visible" : "hidden" },
-        text: item.moderation_status === "hidden" ? "Rétablir" : "Retirer"
-      }));
+      actions.push(h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "moderate", kind: "testimony", id: item.id, status: "hidden" }, text: "Masquer" }));
+      actions.push(h("button", { type: "button", class: "btn btn-danger", dataset: { action: "moderate", kind: "testimony", id: item.id, status: "removed" }, text: "Retirer" }));
+      actions.push(h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "moderate", kind: "testimony", id: item.id, status: "visible" }, text: "Rétablir" }));
     }
   }
   return h("article", { class: "card stack" }, [
@@ -1270,6 +1283,78 @@ async function removeTestimony(id) {
   forgetAudio(result.removedAudioIds);
 }
 
+function reasonDialog({ title, message }) {
+  if (dialogOpen) return Promise.resolve("");
+  dialogOpen = true;
+  return new Promise((resolve) => {
+    const root = document.getElementById("dialog-root");
+    const previously = document.activeElement;
+    const overlay = h("div", { class: "modal-back" }, [
+      h("form", { class: "modal", role: "dialog", "aria-modal": "true", "aria-labelledby": "modal-title" }, [
+        h("h2", { id: "modal-title", text: title }),
+        h("p", { text: message }),
+        field("Raison", h("input", { name: "reason", type: "text", required: "required", minlength: "3", maxlength: "240" })),
+        h("div", { class: "row-actions" }, [
+          h("button", { type: "button", class: "btn btn-secondary", id: "modal-cancel", text: "Annuler" }),
+          h("button", { type: "submit", class: "btn btn-primary", text: "Confirmer" })
+        ])
+      ])
+    ]);
+    const finish = (value) => {
+      dialogOpen = false;
+      root.replaceChildren();
+      previously?.focus?.();
+      resolve(value);
+    };
+    root.replaceChildren(overlay);
+    const form = overlay.querySelector("form");
+    overlay.addEventListener("click", (event) => { if (event.target === overlay) finish(""); });
+    form.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); finish(""); }
+      trapFocus(form, event);
+    });
+    form.querySelector("#modal-cancel").addEventListener("click", () => finish(""));
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!form.reportValidity()) return;
+      finish(form.reason.value.trim().slice(0, 240));
+    });
+    form.reason.focus();
+  });
+}
+
+async function shareGuestbook(id) {
+  const note = library.guestbook.find((item) => item.id === id);
+  const person = currentPerson();
+  if (!note || !person || !canShare()) return;
+  if (isBlocked(note.message) || isBlocked(note.authorName)) {
+    toast("Ce message contient un mot qui n'est pas accepté ici.");
+    return;
+  }
+  const ok = await confirmDialog({
+    title: "Partager cet hommage ?",
+    message: "Il sera conservé sans date de fin, visible par les membres, avec le prénom du proche.",
+    confirmLabel: "Partager",
+    danger: false
+  });
+  if (!ok) return;
+  try {
+    const published = await publishGuestbook(supabase, sessionUser.id, {
+      lovedOneLabel: person.name,
+      signerName: note.authorName,
+      body: note.message
+    });
+    await attachGuestbookShare(note.id, published.id);
+    await reload();
+    await refreshPublic();
+    toast("Hommage partagé. Il reste sans limite de durée.");
+    await render();
+  } catch (error) {
+    toast(mapWriteError(error));
+  }
+}
+
 async function shareTestimony(id) {
   const story = library.testimonies.find((item) => item.id === id);
   if (!story || !canShare()) return;
@@ -1350,22 +1435,117 @@ function chatComposer() {
   ]);
 }
 
+function sharedGuestbookFor(person) {
+  return sharedGuestbook.filter((entry) => entry.loved_one_label === person.name && entry.moderation_status === "visible");
+}
+
+function sharedGuestCard(entry) {
+  const mine = sessionUser && entry.author_id === sessionUser.id;
+  return h("article", { class: "card stack" }, [
+    h("div", { class: "note-head" }, [
+      h("strong", { text: entry.signer_name || authorOf(entry) }),
+      h("span", { class: "meta", text: formatStamp(entry.created_at) }),
+      h("span", { class: "badge", text: "Partagé" })
+    ]),
+    h("p", { text: entry.body }),
+    h("div", { class: "row-actions" }, [
+      mine
+        ? h("button", { type: "button", class: "btn btn-danger", dataset: { action: "delete-content", kind: "guestbook", id: entry.id }, text: "Retirer le partage" })
+        : h("button", { type: "button", class: "btn btn-ghost", dataset: { action: sessionUser ? "report" : "go", kind: "guestbook", id: entry.id, screen: "account" }, text: "Signaler" }),
+      !mine && sessionUser ? h("button", { type: "button", class: "btn btn-ghost", dataset: { action: "block", id: entry.author_id }, text: "Bloquer" }) : null
+    ])
+  ]);
+}
+
+function renderModeration() {
+  if (!isMod()) {
+    return stack([h("article", { class: "card" }, [h("p", { text: "Cet espace est réservé à la modération." })])]);
+  }
+  const reportsView = state.modView !== "removed";
+  return stack([
+    h("article", { class: "card stack" }, [
+      h("p", { text: "Les signalements attendent ici. Rien n'est effacé automatiquement : tu masques, tu retires ou tu rétablis." }),
+      h("div", { class: "chips" }, [
+        h("button", { type: "button", class: "chip", "aria-pressed": reportsView ? "true" : "false", dataset: { action: "mod-view", value: "reports" }, text: "Signalements" }),
+        h("button", { type: "button", class: "chip", "aria-pressed": reportsView ? "false" : "true", dataset: { action: "mod-view", value: "removed" }, text: "Masqués et retirés" })
+      ])
+    ]),
+    reportsView ? moderationReports() : moderationRemoved(),
+    h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "retry-remote" }, text: "Actualiser" })
+  ]);
+}
+
+function moderationReports() {
+  if (!reports.length) return h("article", { class: "card" }, [h("p", { text: "Aucun signalement en attente." })]);
+  return h("div", { class: "stack" }, reports.map((report) => h("article", { class: "card stack" }, [
+    h("p", { class: "meta", text: `${labelKind(report.target_type)} · ${formatStamp(report.created_at)}` }),
+    h("p", { text: report.reason }),
+    report.target_type !== "user" ? h("div", { class: "row-actions" }, [
+      h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "moderate", kind: report.target_type, id: report.target_id, status: "hidden" }, text: "Masquer" }),
+      h("button", { type: "button", class: "btn btn-danger", dataset: { action: "moderate", kind: report.target_type, id: report.target_id, status: "removed" }, text: "Retirer" }),
+      h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "moderate", kind: report.target_type, id: report.target_id, status: "visible" }, text: "Laisser visible" })
+    ]) : null
+  ])));
+}
+
+function moderationRemoved() {
+  if (!removedItems.length) return h("article", { class: "card" }, [h("p", { text: "Aucun contenu masqué ou retiré." })]);
+  return h("div", { class: "stack" }, removedItems.map((item) => h("article", { class: "card stack" }, [
+    h("div", { class: "post-head" }, [
+      h("strong", { text: item.title || item.signer_name || authorOf(item) }),
+      badge(item.moderation_status),
+      h("span", { class: "meta", text: labelKind(item.kind) })
+    ]),
+    h("p", { text: item.body }),
+    item.removal_reason ? h("p", { class: "meta", text: item.removal_reason }) : null,
+    h("div", { class: "row-actions" }, [
+      h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "moderate", kind: item.kind, id: item.id, status: "visible" }, text: "Rétablir" }),
+      item.moderation_status !== "removed"
+        ? h("button", { type: "button", class: "btn btn-danger", dataset: { action: "moderate", kind: item.kind, id: item.id, status: "removed" }, text: "Retirer" })
+        : null,
+      h("button", { type: "button", class: "btn btn-danger", dataset: { action: "suspend", id: item.author_id }, text: "Bannir" })
+    ])
+  ])));
+}
+
+function labelKind(kind) {
+  return { post: "Message", reply: "Réponse", testimony: "Témoignage", guestbook: "Livre d'or", user: "Membre" }[kind] || "Contenu";
+}
+
+function accountDeletionCard() {
+  return h("form", { id: "delete-account-form", class: "card stack", dataset: { action: "delete-account" } }, [
+    h("h2", { text: "Supprimer mon compte" }),
+    h("p", { text: "Les messages déjà publiés sont conservés sans limite de durée, sauf si tu choisis de les effacer, ou si un modérateur retire un contenu signalé." }),
+    h("label", { class: "check" }, [
+      h("input", { type: "radio", name: "mode", value: "anonymize", checked: true }),
+      h("span", { text: "Garder mes messages sous le nom « Membre parti ». C'est le choix proposé." })
+    ]),
+    h("label", { class: "check" }, [
+      h("input", { type: "radio", name: "mode", value: "delete_messages" }),
+      h("span", { text: "Effacer aussi mes messages, témoignages et hommages partagés." })
+    ]),
+    h("p", { class: "form-error", role: "alert" }),
+    h("button", { type: "submit", class: "btn btn-danger", text: "Supprimer mon compte" })
+  ]);
+}
+
 function renderForum() {
   if (state.configStatus !== "ok") return stack([closedCard("forum")]);
-  if (!supabase || (state.remoteError && !sessionUser)) return stack([serverProblemCard()]);
-  if (!sessionUser) return stack([loginPrompt("forum")]);
-  if (state.remoteError || !profile) return stack([serverProblemCard(), signOutButton()]);
-  if (!termsOk()) return stack([termsCard()]);
-  const visible = forumPosts.filter((post) => !hiddenAuthors().has(post.author_id) || post.author_id === sessionUser.id || isMod());
+  if (!supabase) return stack([serverProblemCard()]);
+  const visible = forumPosts.filter((post) => !sessionUser || !hiddenAuthors().has(post.author_id) || post.author_id === sessionUser.id || isMod());
   return stack([
     h("article", { class: "card stack" }, [
       h("p", { text: "Échange avec des personnes du monde entier autour de la mémoire." }),
-      h("p", { class: "meta", text: "Les messages interdits sont refusés automatiquement avant publication." })
+      h("p", { class: "meta", text: "Les messages restent sans limite de durée. Seule la personne qui écrit, ou un modérateur, peut les retirer. Les mots interdits sont refusés avant publication." })
     ]),
-    state.suspended ? h("article", { class: "card" }, [
+    !sessionUser ? loginPrompt("forum") : null,
+    sessionUser && state.remoteError ? serverProblemCard() : null,
+    sessionUser && !state.remoteError && !termsOk() ? termsCard() : null,
+    sessionUser && termsOk() && state.suspended ? h("article", { class: "card" }, [
       h("h2", { text: "Écriture suspendue" }),
       h("p", { text: "La modération a suspendu ta participation. Tu peux encore lire les messages." })
-    ]) : postComposer(),
+    ]) : null,
+    sessionUser && termsOk() && !state.suspended && !state.remoteError ? postComposer() : null,
     visible.length ? visible.map(postCard) : h("article", { class: "card stack empty" }, [
       mark(),
       h("h2", { text: "Aucun message pour le moment" }),
@@ -1386,8 +1566,8 @@ function postComposer() {
 }
 
 function badge(status) {
-  if (status === "flagged") return h("span", { class: "badge", text: "En revue" });
-  if (status === "hidden") return h("span", { class: "badge", text: "Retiré" });
+  if (status === "hidden") return h("span", { class: "badge", text: "Masqué" });
+  if (status === "removed") return h("span", { class: "badge", text: "Retiré" });
   return null;
 }
 
@@ -1419,14 +1599,18 @@ function postCard(post) {
 }
 
 function visibleReply(reply) {
-  if (["hidden", "flagged"].includes(reply.moderation_status) && reply.author_id !== sessionUser.id && !isMod()) return false;
-  if (hiddenAuthors().has(reply.author_id) && reply.author_id !== sessionUser.id && !isMod()) return false;
+  if (reply.moderation_status !== "visible" && reply.author_id !== sessionUser?.id && !isMod()) return false;
+  if (sessionUser && hiddenAuthors().has(reply.author_id) && reply.author_id !== sessionUser.id && !isMod()) return false;
   return true;
 }
 
 function postActions(row, kind) {
-  const mine = row.author_id === sessionUser.id;
+  const mine = sessionUser && row.author_id === sessionUser.id;
   const actions = [];
+  if (!sessionUser) {
+    actions.push(h("button", { type: "button", class: "btn btn-ghost", dataset: { action: "go", screen: "account" }, text: "Signaler" }));
+    return h("div", { class: "row-actions" }, actions);
+  }
   if (kind === "post" && !state.suspended) {
     actions.push(h("button", {
       type: "button",
@@ -1443,12 +1627,11 @@ function postActions(row, kind) {
     actions.push(h("button", { type: "button", class: "btn btn-ghost", dataset: { action: "report", kind: "user", id: row.author_id }, text: "Signaler le membre" }));
     actions.push(h("button", { type: "button", class: "btn btn-ghost", dataset: { action: "block", id: row.author_id }, text: "Bloquer" }));
     if (isMod()) {
-      actions.push(h("button", {
-        type: "button",
-        class: "btn btn-secondary",
-        dataset: { action: "moderate", kind, id: row.id, status: row.moderation_status === "hidden" ? "visible" : "hidden" },
-        text: row.moderation_status === "hidden" ? "Rétablir" : "Retirer"
-      }));
+      actions.push(h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "moderate", kind, id: row.id, status: "hidden" }, text: "Masquer" }));
+      actions.push(h("button", { type: "button", class: "btn btn-danger", dataset: { action: "moderate", kind, id: row.id, status: "removed" }, text: "Retirer" }));
+      if (row.moderation_status && row.moderation_status !== "visible") {
+        actions.push(h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "moderate", kind, id: row.id, status: "visible" }, text: "Rétablir" }));
+      }
       if (!suspensions.some((item) => item.user_id === row.author_id)) {
         actions.push(h("button", { type: "button", class: "btn btn-danger", dataset: { action: "suspend", id: row.author_id }, text: "Suspendre" }));
       }
@@ -1460,10 +1643,11 @@ function postActions(row, kind) {
 function termsCard() {
   const rules = [
     "Tu publies en ton nom de membre. Pas d'insultes, de haine, de harcèlement ni de contenu trompeur.",
-    "Tu peux signaler un message et bloquer un membre. Un message signalé est retiré de la vue publique en attendant une relecture.",
-    "L'équipe Memor'ia peut masquer un contenu et suspendre un compte.",
+    "Tu peux signaler un message et bloquer un membre. Un signalement reste en file : le message n'est pas effacé tout seul.",
+    "Un modérateur peut masquer, retirer ou rétablir un contenu, et suspendre un compte. Le retrait est noté et peut être annulé.",
+    "Les messages du forum, les témoignages partagés et les hommages publiés sont conservés sans limite de durée, sauf si tu les supprimes ou si un modérateur retire un contenu signalé.",
     "Memor'ia n'est pas un service médical ni un espace d'urgence. En cas de détresse : 3114. En cas d'urgence : 112.",
-    "Les proches, souvenirs et livres d'or restent sur ton appareil. Les messages du forum sont partagés avec les membres connectés."
+    "Les proches et les souvenirs restent sur ton appareil. Si tu supprimes ton compte, tes messages peuvent rester sous le nom « Membre parti », ou être effacés si tu le demandes."
   ];
   return h("form", { id: "terms-form", class: "card stack", dataset: { action: "accept-terms" } }, [
     h("h2", { text: "Avant de publier" }),
@@ -1493,10 +1677,13 @@ function renderAccount() {
         ]));
       }
       nodes.push(blockedCard());
-      if (isMod()) nodes.push(moderationCard());
+      if (isMod()) {
+        nodes.push(h("button", { type: "button", class: "btn btn-primary", dataset: { action: "go", screen: "moderation" }, text: "Espace modération" }));
+      }
+      nodes.push(accountDeletionCard());
     }
   }
-  nodes.push(h("p", { class: "hint", text: "Les proches, les souvenirs et les livres d'or de cet appareil ne sont pas envoyés sur le serveur. Ils restent ici." }));
+  nodes.push(h("p", { class: "hint", text: "Les proches et les souvenirs restent sur cet appareil, sans effacement automatique. Les messages publiés, eux, restent sur le serveur sans date de fin, sauf si tu les supprimes ou si un modérateur retire un contenu signalé." }));
   return stack(nodes);
 }
 
@@ -1816,21 +2003,41 @@ async function refreshRemote() {
       reports = [];
       suspensions = [];
     }
-    forumPosts = termsOk() ? await loadForum(supabase, sessionUser.id, { moderator: isMod() }) : [];
+    if (isMod()) {
+      try {
+        removedItems = await loadRemovedContent(supabase);
+      } catch {
+        removedItems = [];
+      }
+    } else {
+      removedItems = [];
+    }
     state.remoteError = "";
   } catch {
     state.remoteError = "offline";
   }
-  if (!sessionUser || !termsOk()) {
-    communityTestimonies = [];
-    return;
+  await refreshPublic();
+}
+
+async function refreshPublic() {
+  if (!supabase) return;
+  try {
+    forumPosts = await loadForum(supabase);
+    if (sessionUser) state.remoteError = "";
+  } catch {
+    if (!sessionUser) state.remoteError = "offline";
   }
   try {
-    communityTestimonies = await loadTestimonies(supabase, sessionUser.id, { moderator: isMod() });
+    communityTestimonies = await loadTestimonies(supabase);
     state.testimonyRemote = "";
   } catch {
     communityTestimonies = [];
     state.testimonyRemote = "schema";
+  }
+  try {
+    sharedGuestbook = await loadGuestbookEntries(supabase);
+  } catch {
+    sharedGuestbook = [];
   }
 }
 
@@ -1851,8 +2058,9 @@ async function bootRemote() {
       forumPosts = [];
       communityTestimonies = [];
       await refreshRemote();
-      if (["account", "forum", "chat", "testimonies"].includes(state.screen)) await render();
+      if (["account", "forum", "chat", "testimonies", "moderation"].includes(state.screen)) await render();
     });
+    await refreshPublic();
     if (sessionUser) await refreshRemote();
     if (location.search.includes("code=") || location.hash.includes("access_token")) {
       state.screen = "account";
@@ -2006,9 +2214,7 @@ async function onReport(kind, id) {
   try {
     await reportContent(supabase, sessionUser.id, kind, id, reason);
     await refreshRemote();
-    toast(kind === "user"
-      ? "Signalement envoyé. Une relecture pourra suivre."
-      : "Signalement envoyé. Le message est retiré en attendant une relecture.");
+    toast("Signalement envoyé. Il reste en file pour le modérateur. Le message n'est pas retiré tout seul.");
     await render();
   } catch (error) {
     toast(mapWriteError(error));
@@ -2424,6 +2630,12 @@ async function handleAction(action, button) {
     return;
   }
   if (action === "share-testimony") return shareTestimony(button.dataset.id);
+  if (action === "share-guestbook") return shareGuestbook(button.dataset.id);
+  if (action === "mod-view") {
+    state.modView = button.dataset.value === "removed" ? "removed" : "reports";
+    await render();
+    return;
+  }
   if (action === "delete-testimony") return removeTestimony(button.dataset.id);
   if (action === "delete-person") return removePerson(button.dataset.id);
   if (action === "delete-memory") return removeMemory(button.dataset.id);
@@ -2548,10 +2760,15 @@ async function handleAction(action, button) {
     });
     if (!ok) return;
     try {
-      await deleteContent(supabase, button.dataset.kind, button.dataset.id);
+      await setModeration(supabase, button.dataset.kind, button.dataset.id, "removed", "Suppression par l’auteur");
       if (button.dataset.kind === "testimony") {
         const local = library.testimonies.find((item) => item.sharedId === button.dataset.id);
         if (local) await attachTestimonyShare(local.id, null, null);
+        await reload();
+      }
+      if (button.dataset.kind === "guestbook") {
+        const local = library.guestbook.find((item) => item.sharedId === button.dataset.id);
+        if (local) await attachGuestbookShare(local.id, null);
         await reload();
       }
       await refreshRemote();
@@ -2593,18 +2810,19 @@ async function handleAction(action, button) {
     return;
   }
   if (action === "moderate") {
-    const hiding = button.dataset.status === "hidden";
-    const ok = await confirmDialog({
-      title: hiding ? "Retirer ce message ?" : "Laisser ce message visible ?",
-      message: hiding ? "Il ne sera plus visible dans le forum." : "Il réapparaîtra pour les membres.",
-      confirmLabel: hiding ? "Retirer" : "Rétablir",
-      danger: hiding
-    });
-    if (!ok) return;
+    const status = button.dataset.status;
+    let reason = "";
+    if (status === "removed" || status === "hidden") {
+      reason = await reasonDialog({
+        title: status === "removed" ? "Retirer ce contenu ?" : "Masquer ce contenu ?",
+        message: "Il ne sera plus visible. La raison reste notée, et tu pourras le rétablir."
+      });
+      if (!reason) return;
+    }
     try {
-      await setModeration(supabase, button.dataset.kind, button.dataset.id, button.dataset.status);
+      await setModeration(supabase, button.dataset.kind, button.dataset.id, status, reason);
       await refreshRemote();
-      toast(hiding ? "Message retiré." : "Message rétabli.");
+      toast(status === "visible" ? "Contenu rétabli." : status === "hidden" ? "Contenu masqué." : "Contenu retiré.");
       await render();
     } catch (error) {
       toast(mapWriteError(error));
@@ -2664,6 +2882,29 @@ async function handleSubmit(form) {
       await acceptTerms(supabase, sessionUser.id);
       await refreshRemote();
       toast("Merci. Tu peux participer au forum.");
+      await render();
+    } catch (error) {
+      setFormError(form, mapWriteError(error));
+    }
+    return;
+  }
+  if (action === "delete-account") {
+    const mode = form.mode?.value || "anonymize";
+    const ok = await confirmDialog({
+      title: "Supprimer ton compte ?",
+      message: mode === "delete_messages"
+        ? "Ton compte et tes messages publiés seront effacés. Les proches et les souvenirs de cet appareil restent."
+        : "Ton compte sera fermé. Tes messages restent, signés « Membre parti ». Les proches et les souvenirs de cet appareil restent.",
+      confirmLabel: "Supprimer le compte",
+      danger: true
+    });
+    if (!ok) return;
+    try {
+      await deleteMyAccount(supabase, mode);
+      await supabase.auth.signOut();
+      sessionUser = null;
+      profile = null;
+      toast(mode === "delete_messages" ? "Compte et messages effacés." : "Compte fermé. Les messages restent sous le nom Membre parti.");
       await render();
     } catch (error) {
       setFormError(form, mapWriteError(error));
