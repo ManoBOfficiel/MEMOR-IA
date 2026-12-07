@@ -79,7 +79,7 @@ export const MEMORIA_CONFIG = {
 ```
 
 7. Ne jamais y mettre la clé `service_role`, une clé `sb_secret_…`, ni la clé du modèle d'IA. L'application refuse une clé secrète et le dit à l'écran.
-8. Redéployer le site. Le service worker est en `memoria-pwa-v4` et recharge les fichiers dès que la connexion est là.
+8. Redéployer le site. Le service worker est en `memoria-pwa-v5` et recharge les fichiers dès que la connexion est là.
 
 9. Créer ton compte dans l'application, avec l'e-mail que tu veux utiliser pour modérer.
 10. Ouvrir `supabase/seed.moderator.sql`, remplacer `REMPLACER_PAR_TON_EMAIL` par cet e-mail, puis exécuter le fichier dans le SQL Editor. Ça t'inscrit dans la table `moderators` comme administrateur. Ne mets aucune clé secrète dans ce fichier.

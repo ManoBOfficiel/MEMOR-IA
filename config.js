@@ -5,8 +5,8 @@
  * la clé d'IA vit uniquement dans les secrets de la Edge Function.
  */
 export const MEMORIA_CONFIG = {
-  supabaseUrl: "",
-  supabaseAnonKey: ""
+  supabaseUrl: "https://ynglxaofxqogyrcumevk.supabase.co",
+  supabaseAnonKey: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InluZ2x4YW9meHFvZ3lyY3VtZXZrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY2MzIzNjcsImV4cCI6MjExMjIwODM2N30.hI7WsFjiL_O1kqDnB7-96ssyYE8WBfkOzqsrc6ZNR3M"
 };
 
 export const SUPABASE_JS_URL = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/+esm";

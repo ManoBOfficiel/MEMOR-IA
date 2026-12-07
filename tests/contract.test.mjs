@@ -46,7 +46,7 @@ test("le serveur et le client partagent les mêmes garde-fous", () => {
 });
 
 test("le cache du service worker couvre les fichiers servis", () => {
-  assert.match(worker, /memoria-pwa-v4/);
+  assert.match(worker, /memoria-pwa-v5/);
   assert.doesNotMatch(worker, /memoria-pwa-v1/);
   for (const file of ["index.html", "styles.css", "app.js", "config.js", "safety.js", "storage.js", "remote.js", "manifest.webmanifest"]) {
     assert.match(worker, new RegExp(file.replace(".", "\\.")));
