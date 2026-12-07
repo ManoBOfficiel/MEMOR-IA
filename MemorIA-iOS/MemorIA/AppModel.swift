@@ -122,7 +122,11 @@ final class AppModel {
                 reports = moderator ? try await client.loadReports() : []
                 if nextProfile.acceptedTerms {
                     posts = try await client.loadForum(moderator: moderator)
-                    sharedTestimonies = try await client.loadSharedTestimonies(moderator: moderator)
+                    do {
+                        sharedTestimonies = try await client.loadSharedTestimonies(moderator: moderator)
+                    } catch {
+                        sharedTestimonies = []
+                    }
                 } else {
                     posts = []
                     sharedTestimonies = []

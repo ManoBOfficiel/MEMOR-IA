@@ -70,13 +70,13 @@ struct SharedTestimony: Identifiable, Equatable, Sendable {
 enum SharedTable {
     static let post = "post"
     static let reply = "reply"
-    static let testimony = "testimonies_shared"
+    static let testimony = "testimonies"
     static let departedName = "Membre parti"
 
     static func name(for kind: String) -> String {
         switch kind {
         case reply: return "replies"
-        case testimony: return "testimonies_shared"
+        case testimony: return "testimonies"
         default: return "posts"
         }
     }
@@ -301,9 +301,9 @@ actor RemoteClient {
     func loadForum(moderator: Bool) async throws -> [ForumPost] {
         guard let session else { throw RemoteFailure.rejected("Reconnecte-toi.") }
         let filter = moderator
-            ? "(status.eq.visible,status.eq.hidden,status.eq.removed)"
-            : "(status.eq.visible,author_id.eq.\(session.userID))"
-        let select = "id,body,created_at,author_id,status,author:profiles(display_name),replies(id,body,created_at,author_id,status,author:profiles(display_name))"
+            ? "(moderation_status.eq.visible,moderation_status.eq.hidden,moderation_status.eq.removed)"
+            : "(moderation_status.eq.visible,author_id.eq.\(session.userID))"
+        let select = "id,body,created_at,author_id,moderation_status,author:profiles!posts_author_id_fkey(display_name),replies(id,body,created_at,author_id,moderation_status,author:profiles!replies_author_id_fkey(display_name))"
         let data = try await rest(
             method: "GET",
             table: "posts",
@@ -320,13 +320,13 @@ actor RemoteClient {
     func loadSharedTestimonies(moderator: Bool) async throws -> [SharedTestimony] {
         guard let session else { throw RemoteFailure.rejected("Reconnecte-toi.") }
         let filter = moderator
-            ? "(status.eq.visible,status.eq.hidden,status.eq.removed)"
-            : "(status.eq.visible,author_id.eq.\(session.userID))"
+            ? "(moderation_status.eq.visible,moderation_status.eq.hidden,moderation_status.eq.removed)"
+            : "(moderation_status.eq.visible,author_id.eq.\(session.userID))"
         let data = try await rest(
             method: "GET",
-            table: "testimonies_shared",
+            table: "testimonies",
             query: [
-                URLQueryItem(name: "select", value: "id,title,body,category,author_id,status,created_at,occurred_on,author:profiles(display_name)"),
+                URLQueryItem(name: "select", value: "id,title,body,category,author_id,moderation_status,created_at,experience_date,author:profiles!testimonies_author_id_fkey(display_name)"),
                 URLQueryItem(name: "or", value: filter),
                 URLQueryItem(name: "order", value: "created_at.desc"),
                 URLQueryItem(name: "limit", value: "200")
@@ -391,7 +391,7 @@ actor RemoteClient {
         _ = try await rest(
             method: "POST",
             table: "posts",
-            body: ["author_id": session.userID, "body": body, "status": "visible"],
+            body: ["author_id": session.userID, "body": body, "moderation_status": "visible"],
             prefer: "return=minimal"
         )
     }
@@ -401,7 +401,7 @@ actor RemoteClient {
         _ = try await rest(
             method: "POST",
             table: "replies",
-            body: ["author_id": session.userID, "post_id": postID, "body": body, "status": "visible"],
+            body: ["author_id": session.userID, "post_id": postID, "body": body, "moderation_status": "visible"],
             prefer: "return=minimal"
         )
     }
@@ -413,14 +413,14 @@ actor RemoteClient {
             "title": title,
             "body": body,
             "category": category,
-            "status": "visible"
+            "moderation_status": "visible"
         ]
         if let occurredOn, !occurredOn.isEmpty {
-            payload["occurred_on"] = occurredOn
+            payload["experience_date"] = occurredOn
         }
         _ = try await rest(
             method: "POST",
-            table: "testimonies_shared",
+            table: "testimonies",
             body: payload,
             prefer: "return=minimal"
         )
@@ -431,7 +431,7 @@ actor RemoteClient {
             method: "PATCH",
             table: SharedTable.name(for: kind),
             query: [URLQueryItem(name: "id", value: "eq.\(id)")],
-            body: ["status": status],
+            body: ["moderation_status": status],
             prefer: "return=minimal"
         )
     }
@@ -856,7 +856,7 @@ enum RemoteJSON {
             body: body,
             createdAt: created,
             authorID: authorID,
-            status: row["status"] as? String ?? "visible",
+            status: row["moderation_status"] as? String ?? "visible",
             authorName: displayName(row["author"]) ?? "Membre",
             replies: replies
         )
@@ -872,7 +872,7 @@ enum RemoteJSON {
             body: body,
             createdAt: created,
             authorID: authorID,
-            status: row["status"] as? String ?? "visible",
+            status: row["moderation_status"] as? String ?? "visible",
             authorName: displayName(row["author"]) ?? "Membre"
         )
     }
@@ -892,9 +892,9 @@ enum RemoteJSON {
                 category: category,
                 authorID: authorID,
                 authorName: displayName(row["author"]) ?? "Membre",
-                status: row["status"] as? String ?? "visible",
+                status: row["moderation_status"] as? String ?? "visible",
                 createdAt: created,
-                occurredOn: row["occurred_on"] as? String
+                occurredOn: row["experience_date"] as? String
             )
         }
     }
