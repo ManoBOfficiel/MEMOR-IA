@@ -18,6 +18,8 @@ test("le filtre du forum reprend les mots déjà refusés", () => {
   assert.equal(isBlocked("MALHONNÊTE"), true);
   assert.equal(isBlocked("Je t'aime maman"), false);
   assert.equal(isBlocked("hommage"), false);
+  assert.equal(isBlocked("Une publicité pour une voyance"), true);
+  assert.equal(isBlocked("un signe dans le jardin"), false);
   assert.ok(BANNED_TERMS.includes("raciste"));
   assert.ok(BANNED_TERMS.includes("malhonnête"));
 });

@@ -12,6 +12,8 @@ Tout cela reste sur l'appareil, même sans compte :
 - ouvrir son espace mémoire ;
 - ajouter, modifier et supprimer des souvenirs (texte, jusqu'à 4 photos, date facultative) ;
 - tenir un livre d'or par proche, visible aussi sur l'accueil ;
+- écrire des témoignages (EVP et TCI, voyages astraux, foi, signes reçus), avec une date, un lien vers un proche, une photo et un son facultatifs ;
+- réagir par « Merci pour ce partage », modifier, et supprimer seulement après confirmation ;
 - demander confirmation avant une suppression ;
 - dicter un texte quand le navigateur le permet.
 
@@ -24,6 +26,7 @@ Sans URL ni clé dans `config.js`, ces écrans le disent clairement, et le reste
 - **Compte** : « Les comptes arrivent bientôt ».
 - **Forum** : « Le forum partagé arrive bientôt ».
 - **IA MEMORIA** : « IA MEMORIA arrive bientôt », avec les numéros 3114 et 112.
+- **Témoignages** : les récits locaux fonctionnent tout de suite. L'écran dit que le partage avec la communauté viendra plus tard.
 
 Quand Supabase est configuré :
 
@@ -32,7 +35,8 @@ Quand Supabase est configuré :
 - acceptation des règles avant de publier ;
 - filtre des mots déjà refusés, dans l'application et dans la base ;
 - modération : un message signalé passe « en revue » et quitte le fil public ; un modérateur peut le retirer, le rétablir ou suspendre un membre ;
-- IA MEMORIA, uniquement à travers la Edge Function `memoria-chat`. La clé du modèle ne va jamais dans le navigateur.
+- IA MEMORIA, uniquement à travers la Edge Function `memoria-chat`. La clé du modèle ne va jamais dans le navigateur ;
+- témoignages partagés, avec les mêmes règles que le forum (mots refusés, signalement, blocage, acceptation des règles) et un bucket `testimony-audio` pour les sons.
 
 ## Tester sur l'ordinateur
 
@@ -75,7 +79,9 @@ export const MEMORIA_CONFIG = {
 ```
 
 7. Ne jamais y mettre la clé `service_role`, une clé `sb_secret_…`, ni la clé du modèle d'IA. L'application refuse une clé secrète et le dit à l'écran.
-8. Redéployer le site. Le service worker est en `memoria-pwa-v2` et recharge les fichiers dès que la connexion est là.
+8. Redéployer le site. Le service worker est en `memoria-pwa-v3` et recharge les fichiers dès que la connexion est là.
+
+Si le schéma a déjà été exécuté, relance `supabase/schema.sql` : il ajoute les témoignages, le bucket audio et les mots liés à la voyance ou aux services payants, sans effacer les comptes ni le forum.
 
 Pour nommer un modérateur, récupérer l'UUID du compte dans **Authentication > Users**, puis exécuter dans le SQL Editor :
 
@@ -116,7 +122,9 @@ Sur iPhone, si l'application est installée, le lien magique peut s'ouvrir dans 
 
 - Ajouter un proche, un souvenir avec photo, un hommage, puis recharger : tout est encore là.
 - Modifier, puis supprimer en annulant d'abord la confirmation.
-- Forum, Compte et IA affichent « bientôt » tant que `config.js` est vide.
+- Forum, Compte et IA affichent « bientôt » tant que `config.js` est vide. L'onglet Témoignages enregistre déjà sur l'appareil, et dit que le partage communautaire viendra ensuite.
+- Déposer un témoignage avec une catégorie, un son ou une photo, filtrer, dire « Merci pour ce partage », modifier, annuler une suppression puis confirmer.
+- Un récit qui fait de la publicité pour une voyance est refusé. L'écran rappelle que l'application ne promet pas un contact, et le 3114 reste accessible.
 - Une fois Supabase branché : créer un compte, accepter les règles, publier, répondre, signaler, bloquer.
 - Un message qui contient un mot refusé (par exemple « haineux ») est rejeté par l'application et par la base.
 - Avec la clé d'IA : une phrase ordinaire reçoit une réponse ; « je veux mourir » reçoit le 3114 et le 112, sans appel au modèle.

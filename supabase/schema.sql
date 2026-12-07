@@ -60,7 +60,19 @@ declare
     'mensonge',
     'mensonges',
     'malhonnete',
-    'malhonnête'
+    'malhonnête',
+    'medium',
+    'voyance',
+    'voyant',
+    'clairvoyance',
+    'marabout',
+    'tarif',
+    'tarifs',
+    'consultation payante',
+    'seance payante',
+    'mes services',
+    'publicite',
+    'paypal'
   ];
 begin
   foreach term in array banned_terms loop
@@ -108,7 +120,7 @@ create table if not exists public.replies (
 create table if not exists public.reports (
   id uuid primary key default gen_random_uuid(),
   reporter_id uuid not null,
-  target_type text not null check (target_type in ('post', 'reply', 'user')),
+  target_type text not null check (target_type in ('post', 'reply', 'user', 'testimony')),
   target_id uuid not null,
   reason text not null,
   created_at timestamptz not null default now(),
@@ -356,6 +368,13 @@ begin
     if new.target_id = auth.uid() then
       raise exception 'Action impossible';
     end if;
+  elsif new.target_type = 'testimony' then
+    if not exists (select 1 from public.testimonies where id = new.target_id) then
+      raise exception 'Contenu introuvable';
+    end if;
+    if exists (select 1 from public.testimonies where id = new.target_id and author_id = auth.uid()) then
+      raise exception 'Action impossible';
+    end if;
   else
     raise exception 'Action impossible';
   end if;
@@ -381,6 +400,10 @@ begin
       where id = new.target_id and moderation_status = 'visible';
   elsif new.target_type = 'reply' then
     update public.replies
+      set moderation_status = 'flagged'
+      where id = new.target_id and moderation_status = 'visible';
+  elsif new.target_type = 'testimony' then
+    update public.testimonies
       set moderation_status = 'flagged'
       where id = new.target_id and moderation_status = 'visible';
   end if;
@@ -570,5 +593,263 @@ drop policy if exists suspensions_delete on public.suspensions;
 create policy suspensions_delete on public.suspensions
   for delete to authenticated
   using (private.is_moderator());
+
+-- Témoignages partageables. Le fichier peut être relancé : les fonctions sont
+-- remplacées, les nouvelles tables ne sont créées que si elles manquent.
+-- Les témoignages déjà en base locale ne sont pas importés par ce script.
+
+alter table public.reports drop constraint if exists reports_target_type_check;
+alter table public.reports add constraint reports_target_type_check
+  check (target_type in ('post', 'reply', 'user', 'testimony'));
+
+create table if not exists public.testimonies (
+  id uuid primary key default gen_random_uuid(),
+  author_id uuid not null,
+  title text not null,
+  category text not null check (category in ('evp', 'astral', 'faith', 'signs')),
+  body text not null,
+  experience_date date,
+  loved_one_label text,
+  audio_path text,
+  moderation_status text not null default 'visible' check (moderation_status in ('visible', 'flagged', 'hidden')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint testimonies_author_id_fkey foreign key (author_id) references public.profiles (id) on delete cascade
+);
+
+create table if not exists public.testimony_reactions (
+  testimony_id uuid not null,
+  user_id uuid not null,
+  kind text not null default 'thanks' check (kind = 'thanks'),
+  created_at timestamptz not null default now(),
+  primary key (testimony_id, user_id),
+  constraint testimony_reactions_testimony_fkey foreign key (testimony_id) references public.testimonies (id) on delete cascade,
+  constraint testimony_reactions_user_fkey foreign key (user_id) references public.profiles (id) on delete cascade
+);
+
+create index if not exists testimonies_created_idx on public.testimonies (created_at desc);
+create index if not exists testimonies_author_idx on public.testimonies (author_id);
+create index if not exists testimonies_category_idx on public.testimonies (category);
+
+create or replace function public.prepare_testimony()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  new.title := btrim(coalesce(new.title, ''));
+  new.body := btrim(coalesce(new.body, ''));
+  new.loved_one_label := nullif(regexp_replace(btrim(coalesce(new.loved_one_label, '')), '\s+', ' ', 'g'), '');
+  if char_length(new.title) < 2 or char_length(new.title) > 120 then
+    raise exception 'Message invalide';
+  end if;
+  if char_length(new.body) < 1 or char_length(new.body) > 4000 then
+    raise exception 'Message invalide';
+  end if;
+  if private.contains_banned_term(new.title) or private.contains_banned_term(new.body) then
+    raise exception 'Contenu interdit';
+  end if;
+  if new.loved_one_label is not null and (
+    char_length(new.loved_one_label) > 80 or private.contains_banned_term(new.loved_one_label)
+  ) then
+    raise exception 'Contenu interdit';
+  end if;
+  if new.experience_date is not null and new.experience_date > current_date then
+    raise exception 'Message invalide';
+  end if;
+  if new.audio_path is not null and auth.uid() is not null
+     and new.audio_path not like auth.uid()::text || '/%' then
+    raise exception 'Action impossible';
+  end if;
+  if tg_op = 'INSERT' then
+    if auth.uid() is not null then
+      new.author_id := auth.uid();
+      new.moderation_status := 'visible';
+      if (
+        select count(*) from public.testimonies
+        where author_id = auth.uid() and created_at > now() - interval '1 hour'
+      ) >= 10 then
+        raise exception 'Trop de messages';
+      end if;
+    elsif new.moderation_status is null then
+      new.moderation_status := 'visible';
+    end if;
+  elsif auth.uid() is not null then
+    new.author_id := old.author_id;
+    new.created_at := old.created_at;
+    if not private.is_moderator()
+      and not (old.moderation_status = 'visible' and new.moderation_status = 'flagged') then
+      new.moderation_status := old.moderation_status;
+    end if;
+  end if;
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+drop trigger if exists testimonies_prepare on public.testimonies;
+create trigger testimonies_prepare
+  before insert or update on public.testimonies
+  for each row execute function public.prepare_testimony();
+
+create or replace function public.prepare_reaction()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is not null then
+    new.user_id := auth.uid();
+  end if;
+  new.kind := 'thanks';
+  return new;
+end;
+$$;
+
+drop trigger if exists testimony_reactions_prepare on public.testimony_reactions;
+create trigger testimony_reactions_prepare
+  before insert on public.testimony_reactions
+  for each row execute function public.prepare_reaction();
+
+alter table public.testimonies enable row level security;
+alter table public.testimony_reactions enable row level security;
+
+revoke all on public.testimonies, public.testimony_reactions from public, anon;
+grant select, insert, update, delete on public.testimonies to authenticated;
+grant select, insert, delete on public.testimony_reactions to authenticated;
+
+drop policy if exists testimonies_select on public.testimonies;
+create policy testimonies_select on public.testimonies
+  for select to authenticated
+  using (
+    private.is_moderator()
+    or author_id = auth.uid()
+    or (
+      moderation_status = 'visible'
+      and not private.blocked_between(auth.uid(), author_id)
+    )
+  );
+
+drop policy if exists testimonies_insert on public.testimonies;
+create policy testimonies_insert on public.testimonies
+  for insert to authenticated
+  with check (
+    author_id = auth.uid()
+    and moderation_status = 'visible'
+    and private.can_contribute()
+  );
+
+drop policy if exists testimonies_update on public.testimonies;
+create policy testimonies_update on public.testimonies
+  for update to authenticated
+  using (author_id = auth.uid() or private.is_moderator())
+  with check (author_id = auth.uid() or private.is_moderator());
+
+drop policy if exists testimonies_delete on public.testimonies;
+create policy testimonies_delete on public.testimonies
+  for delete to authenticated
+  using (author_id = auth.uid() or private.is_moderator());
+
+drop policy if exists testimony_reactions_select on public.testimony_reactions;
+create policy testimony_reactions_select on public.testimony_reactions
+  for select to authenticated
+  using (
+    user_id = auth.uid()
+    or private.is_moderator()
+    or exists (
+      select 1 from public.testimonies t
+      where t.id = testimony_id
+        and t.moderation_status = 'visible'
+        and not private.blocked_between(auth.uid(), t.author_id)
+    )
+  );
+
+drop policy if exists testimony_reactions_insert on public.testimony_reactions;
+create policy testimony_reactions_insert on public.testimony_reactions
+  for insert to authenticated
+  with check (
+    user_id = auth.uid()
+    and private.can_contribute()
+    and exists (
+      select 1 from public.testimonies t
+      where t.id = testimony_id
+        and t.moderation_status = 'visible'
+        and not private.blocked_between(auth.uid(), t.author_id)
+    )
+  );
+
+drop policy if exists testimony_reactions_delete on public.testimony_reactions;
+create policy testimony_reactions_delete on public.testimony_reactions
+  for delete to authenticated
+  using (user_id = auth.uid());
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'testimony-audio',
+  'testimony-audio',
+  false,
+  8388608,
+  array['audio/webm', 'audio/mp4', 'audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/aac', 'audio/x-m4a', 'audio/mp3', 'audio/x-wav']
+)
+on conflict (id) do update
+set public = false,
+    file_size_limit = excluded.file_size_limit,
+    allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists testimony_audio_read on storage.objects;
+create policy testimony_audio_read on storage.objects
+  for select to authenticated
+  using (
+    bucket_id = 'testimony-audio'
+    and (
+      (storage.foldername(name))[1] = auth.uid()::text
+      or exists (
+        select 1 from public.testimonies t
+        where t.audio_path = storage.objects.name
+          and (
+            private.is_moderator()
+            or t.author_id = auth.uid()
+            or (
+              t.moderation_status = 'visible'
+              and not private.blocked_between(auth.uid(), t.author_id)
+            )
+          )
+      )
+    )
+  );
+
+drop policy if exists testimony_audio_insert on storage.objects;
+create policy testimony_audio_insert on storage.objects
+  for insert to authenticated
+  with check (
+    bucket_id = 'testimony-audio'
+    and (storage.foldername(name))[1] = auth.uid()::text
+    and private.can_contribute()
+  );
+
+drop policy if exists testimony_audio_update on storage.objects;
+create policy testimony_audio_update on storage.objects
+  for update to authenticated
+  using (
+    bucket_id = 'testimony-audio'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  )
+  with check (
+    bucket_id = 'testimony-audio'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+drop policy if exists testimony_audio_delete on storage.objects;
+create policy testimony_audio_delete on storage.objects
+  for delete to authenticated
+  using (
+    bucket_id = 'testimony-audio'
+    and (
+      (storage.foldername(name))[1] = auth.uid()::text
+      or private.is_moderator()
+    )
+  );
 
 notify pgrst, 'reload schema';

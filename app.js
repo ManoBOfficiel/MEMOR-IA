@@ -7,6 +7,11 @@ import {
   getSupabase,
   loadBlocks,
   loadForum,
+  loadTestimonies,
+  publishTestimony,
+  setTestimonyThanksRemote,
+  testimonyAudioUrl,
+  uploadTestimonyAudio,
   loadOwnSuspension,
   loadReports,
   loadSuspensions,
@@ -28,13 +33,19 @@ import {
   addChatMessage,
   clearChat,
   deleteGuestbook,
+  attachTestimonyShare,
   deleteLovedOne,
   deleteMemory,
+  deleteTestimony,
+  getAudio,
   getPhoto,
   loadLibrary,
   saveGuestbook,
   saveLovedOne,
-  saveMemory
+  saveMemory,
+  saveTestimony,
+  setTestimonyThanks,
+  TESTIMONY_CATEGORIES
 } from "./storage.js";
 
 const RELATIONS = ["Maman", "Papa", "Grand-mère", "Grand-père", "Conjoint", "Conjointe", "Enfant", "Frère", "Sœur", "Ami", "Amie"];
@@ -45,6 +56,7 @@ const ICONS = {
   chat: '<path d="M6 16.5 4 20l4.2-1.6A8 8 0 1 0 6 16.5z"/>',
   forum: '<path d="M5 7h14v8H8l-3 3z"/><path d="M8 11h8M8 14h5"/>',
   user: '<circle cx="12" cy="8" r="3"/><path d="M5.5 19c1.2-2.6 3.4-4 6.5-4s5.3 1.4 6.5 4"/>',
+  quote: '<path d="M7 4.5h10v15l-5-3-5 3z"/>',
   back: '<path d="M14.5 5 7.5 12l7 7"/>'
 };
 
@@ -58,13 +70,16 @@ const state = {
   remoteError: "",
   suspended: false,
   chatPending: false,
+  testimonyFilter: "all",
+  testimonyRemote: "",
   lightboxId: "",
   lightboxAlt: "",
   focusId: "",
   scrollTo: ""
 };
 
-let library = { lovedOnes: [], memories: [], guestbook: [], chat: [] };
+let library = { lovedOnes: [], memories: [], guestbook: [], chat: [], testimonies: [] };
+let communityTestimonies = [];
 let sessionUser = null;
 let profile = null;
 let supabase = null;
@@ -77,14 +92,33 @@ let busy = false;
 let dialogOpen = false;
 let renderToken = 0;
 const photoUrls = new Map();
+const localAudioUrls = new Map();
+const remoteAudioUrls = new Map();
 let personDraft = { newPhotoBlob: null, previewUrl: "", removePhoto: false };
 let memoryDraft = { newBlobs: [], keepPhotoIds: [] };
+let testimonyDraft = {
+  category: "",
+  photoBlob: null,
+  photoPreviewUrl: "",
+  removePhoto: false,
+  audioBlob: null,
+  audioPreviewUrl: "",
+  audioType: "",
+  removeAudio: false,
+  recording: false
+};
+let mediaRecorder = null;
+let recordStream = null;
+let recordChunks = [];
+let recordLimitTimer = 0;
+let recordTick = 0;
+let pendingRevokes = [];
 let recognition = null;
 let dictateBase = "";
 let dictateTarget = null;
 let toastTimer = 0;
 
-const BOOL_PROPS = new Set(["checked", "disabled", "hidden", "multiple", "readOnly"]);
+const BOOL_PROPS = new Set(["checked", "disabled", "hidden", "multiple", "readOnly", "selected", "controls"]);
 
 function h(tag, props = {}, children = []) {
   const node = document.createElement(tag);
@@ -163,6 +197,10 @@ function localErrorMessage(error) {
     case "memory": return "Ajoute quelques mots ou une photo.";
     case "photos": return "Quatre photos au maximum par souvenir.";
     case "message": return "Écris quelques mots pour le livre d'or.";
+    case "title": return "Donne un titre d'au moins 2 caractères.";
+    case "category": return "Choisis une catégorie.";
+    case "audio-size": return "Le son est trop lourd (8 Mo maximum, environ 3 minutes).";
+    case "audio-type": return "Ce fichier audio n'est pas reconnu. Essaie un MP3, M4A, WAV ou WebM.";
     case "format": return "Cette photo n'a pas pu être lue. Essaie un JPEG ou un PNG.";
     case "size": return "Cette photo est trop lourde (20 Mo maximum).";
     case "idb-missing": return "Le stockage local est bloqué. Memor'ia a besoin d'enregistrer les souvenirs sur cet appareil.";
@@ -243,6 +281,8 @@ function screenMeta() {
     case "person": return { title: person?.name || "Proche", eyebrow: "Espace mémoire", back: "people", tab: "people" };
     case "person-form": return { title: state.editId ? "Modifier le proche" : "Nouveau proche", eyebrow: "Proches", back: state.editId ? "person" : "people", tab: "people" };
     case "memory-form": return { title: state.editId ? "Modifier le souvenir" : "Nouveau souvenir", eyebrow: person?.name || "Souvenir", back: "person", tab: "people" };
+    case "testimonies": return { title: "Témoignages", eyebrow: "Expériences", back: null, tab: "testimonies" };
+    case "testimony-form": return { title: state.editId ? "Modifier le témoignage" : "Nouveau témoignage", eyebrow: "Témoignages", back: "testimonies", tab: "testimonies" };
     case "chat": return { title: "IA MEMORIA", eyebrow: "Présence douce", back: null, tab: "chat" };
     case "forum": return { title: "Forum", eyebrow: "Communauté", back: null, tab: "forum" };
     case "account": return { title: "Compte", eyebrow: "Memor'ia", back: null, tab: "account" };
@@ -262,6 +302,12 @@ function updateChrome() {
     if (on) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
+  const current = document.querySelector(".tab.active");
+  const bar = document.getElementById("tabbar");
+  if (current && bar && bar.scrollWidth > bar.clientWidth) {
+    const left = current.offsetLeft - (bar.clientWidth - current.offsetWidth) / 2;
+    bar.scrollTo({ left: Math.max(0, left) });
+  }
 }
 
 function renderTabs() {
@@ -269,6 +315,7 @@ function renderTabs() {
   const tabs = [
     ["home", "home", "Accueil"],
     ["people", "heart", "Proches"],
+    ["testimonies", "quote", "Témoignages"],
     ["chat", "chat", "IA"],
     ["forum", "forum", "Forum"],
     ["account", "user", "Compte"]
@@ -289,6 +336,9 @@ async function warm(ids) {
 
 function photoIdsForScreen() {
   if (state.screen === "home" || state.screen === "people") return library.lovedOnes.map((person) => person.photoId);
+  if (state.screen === "testimonies" || state.screen === "testimony-form") {
+    return library.testimonies.map((story) => story.photoId);
+  }
   if (["person", "person-form", "memory-form"].includes(state.screen)) {
     const person = currentPerson();
     const ids = person?.photoId ? [person.photoId] : [];
@@ -298,11 +348,47 @@ function photoIdsForScreen() {
   return [];
 }
 
+function audioIdsForScreen() {
+  if (state.screen === "testimonies" || state.screen === "testimony-form") {
+    return library.testimonies.map((story) => story.audioId);
+  }
+  return [];
+}
+
+async function warmLocalAudio(ids) {
+  await Promise.all([...new Set(ids.filter(Boolean))].map(async (id) => {
+    if (localAudioUrls.has(id)) return;
+    const audio = await getAudio(id);
+    if (audio?.blob) localAudioUrls.set(id, URL.createObjectURL(audio.blob));
+  }));
+}
+
+async function warmCommunityAudio() {
+  if (!supabase || state.screen !== "testimonies") return;
+  await Promise.all(communityTestimonies.map(async (item) => {
+    if (!item.audio_path || remoteAudioUrls.has(item.audio_path)) return;
+    try {
+      const url = await testimonyAudioUrl(supabase, item.audio_path);
+      if (url) remoteAudioUrls.set(item.audio_path, url);
+    } catch {
+      /* Le lecteur restera absent si le fichier n'est pas lisible. */
+    }
+  }));
+}
+
 function forgetPhotos(ids) {
   for (const id of ids || []) {
     const url = photoUrls.get(id);
     if (url) URL.revokeObjectURL(url);
     photoUrls.delete(id);
+  }
+}
+
+function forgetAudio(ids) {
+  for (const id of ids || []) {
+    const url = localAudioUrls.get(id);
+    if (url) URL.revokeObjectURL(url);
+    localAudioUrls.delete(id);
   }
 }
 
@@ -314,13 +400,18 @@ async function render(options = {}) {
   const token = ++renderToken;
   try {
     await warm(photoIdsForScreen());
+    await warmLocalAudio(audioIdsForScreen());
+    await warmCommunityAudio();
   } catch {
-    /* Une photo illisible n'empêche pas le reste. */
+    /* Un média illisible n'empêche pas le reste. */
   }
   if (token !== renderToken) return;
   const node = renderScreen();
   if (options.scroll) node.classList.add("rise");
   document.getElementById("contenu").replaceChildren(node);
+  const stale = pendingRevokes;
+  pendingRevokes = [];
+  for (const url of stale) URL.revokeObjectURL(url);
   updateChrome();
   syncLightbox();
   const anchor = state.scrollTo ? document.getElementById(state.scrollTo) : null;
@@ -345,6 +436,8 @@ function renderScreen() {
     case "person": return renderPerson();
     case "person-form": return renderPersonForm();
     case "memory-form": return renderMemoryForm();
+    case "testimonies": return renderTestimonies();
+    case "testimony-form": return renderTestimonyForm();
     case "chat": return renderChat();
     case "forum": return renderForum();
     case "account": return renderAccount();
@@ -740,6 +833,482 @@ function resourcesCard() {
   ]);
 }
 
+function categoryLabel(id) {
+  return TESTIMONY_CATEGORIES.find((item) => item.id === id)?.label || "Témoignage";
+}
+
+function filteredStories(rows, categoryOf) {
+  if (state.testimonyFilter === "all") return rows;
+  return rows.filter((row) => categoryOf(row) === state.testimonyFilter);
+}
+
+function renderTestimonies() {
+  const mine = filteredStories(library.testimonies, (story) => story.category);
+  return stack([
+    h("article", { class: "card stack" }, [
+      h("p", { text: "Ces récits sont des expériences et des croyances personnelles. Ils sont accueillis sans jugement." }),
+      h("p", { text: "Memor'ia ne promet pas un contact avec la personne disparue, et ne le confirme pas." }),
+      h("p", { class: "meta", text: "Pas de publicité pour un médium, un voyant ou un service payant. Pas de moquerie d'une croyance." })
+    ]),
+    sharingBanner(),
+    h("div", { class: "chips", role: "group", "aria-label": "Filtrer par catégorie" }, [
+      filterChip("all", "Tous"),
+      ...TESTIMONY_CATEGORIES.map((item) => filterChip(item.id, item.label))
+    ]),
+    h("div", { class: "section-head" }, [
+      h("h2", { text: "Les miens" }),
+      h("button", { type: "button", class: "btn btn-primary", dataset: { action: "add-testimony" }, text: "Raconter" })
+    ]),
+    mine.length
+      ? mine.map(localTestimonyCard)
+      : h("article", { class: "card" }, [
+        h("p", { text: state.testimonyFilter === "all"
+          ? "Aucun témoignage pour le moment. Une voix, un signe, une foi : tu peux le déposer ici, pour toi."
+          : "Aucun témoignage dans cette catégorie." })
+      ]),
+    communitySection(),
+    resourcesCard()
+  ]);
+}
+
+function filterChip(id, label) {
+  return h("button", {
+    type: "button",
+    class: "chip",
+    "aria-pressed": state.testimonyFilter === id ? "true" : "false",
+    dataset: { action: "filter-testimony", value: id },
+    text: label
+  });
+}
+
+function sharingBanner() {
+  if (state.configStatus !== "ok") {
+    return h("article", { class: "card" }, [
+      h("p", { text: "Le partage avec la communauté viendra plus tard. Tes témoignages restent sur cet appareil." })
+    ]);
+  }
+  if (!sessionUser) {
+    return h("article", { class: "card stack" }, [
+      h("p", { text: "Tes témoignages restent sur cet appareil. Pour les lire ou les partager avec la communauté, connecte-toi." }),
+      h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "go", screen: "account" }, text: "Aller au compte" })
+    ]);
+  }
+  if (!termsOk()) {
+    return h("article", { class: "card stack" }, [
+      h("p", { text: "Pour partager un témoignage, accepte d'abord les règles du forum." }),
+      h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "go", screen: "forum" }, text: "Lire les règles" })
+    ]);
+  }
+  if (state.testimonyRemote === "schema") {
+    return h("article", { class: "card" }, [
+      h("p", { text: "Le partage des témoignages demande la mise à jour du schéma Supabase. Tes récits locaux, eux, sont là." })
+    ]);
+  }
+  return h("article", { class: "card" }, [
+    h("p", { class: "meta", text: "Partager envoie le récit aux membres connectés. Memor'ia ne promet pas un contact." })
+  ]);
+}
+
+function localTestimonyCard(story) {
+  const person = story.lovedOneId ? library.lovedOnes.find((item) => item.id === story.lovedOneId) : null;
+  const photo = story.photoId ? photoUrls.get(story.photoId) : "";
+  const audio = story.audioId ? localAudioUrls.get(story.audioId) : "";
+  return h("article", { class: "card stack", id: `testimony-${story.id}` }, [
+    h("div", { class: "post-head" }, [
+      h("strong", { text: story.title }),
+      h("span", { class: "badge", text: categoryLabel(story.category) })
+    ]),
+    h("p", { class: "meta", text: [story.experienceDate ? formatDay(story.experienceDate) : "", person ? `En lien avec ${person.name}` : ""].filter(Boolean).join(" · ") }),
+    h("p", { class: "post-body", text: story.text }),
+    photo ? h("button", {
+      type: "button",
+      class: "hero-photo",
+      "aria-label": "Agrandir la photo",
+      dataset: { action: "open-lightbox", id: story.photoId, alt: `Photo du témoignage ${story.title}` }
+    }, [h("img", { src: photo, alt: "" })]) : null,
+    audio ? h("audio", { controls: true, src: audio, preload: "none" }) : null,
+    h("div", { class: "row-actions" }, [
+      h("button", {
+        type: "button",
+        class: story.thanks ? "btn btn-primary" : "btn btn-secondary",
+        "aria-pressed": story.thanks ? "true" : "false",
+        dataset: { action: "thanks-local", id: story.id },
+        text: "Merci pour ce partage"
+      }),
+      h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "edit-testimony", id: story.id }, text: "Modifier" }),
+      h("button", { type: "button", class: "btn btn-danger", dataset: { action: "delete-testimony", id: story.id }, text: "Supprimer" }),
+      canShare() && !story.sharedId
+        ? h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "share-testimony", id: story.id }, text: "Partager" })
+        : null,
+      story.sharedId ? h("span", { class: "badge", text: "Partagé" }) : null
+    ])
+  ]);
+}
+
+function canShare() {
+  return state.configStatus === "ok" && sessionUser && termsOk() && state.testimonyRemote !== "schema" && !state.suspended;
+}
+
+function communitySection() {
+  if (!(state.configStatus === "ok" && sessionUser && termsOk() && state.testimonyRemote !== "schema")) return null;
+  const rows = filteredStories(communityTestimonies, (item) => item.category)
+    .filter((item) => !hiddenAuthors().has(item.author_id) || item.author_id === sessionUser.id || isMod());
+  return h("section", { class: "stack" }, [
+    h("h2", { text: "Communauté" }),
+    rows.length
+      ? rows.map(communityTestimonyCard)
+      : h("article", { class: "card" }, [h("p", { text: "Aucun témoignage partagé dans cette catégorie." })])
+  ]);
+}
+
+function communityTestimonyCard(item) {
+  const mine = item.author_id === sessionUser.id;
+  const reactions = item.testimony_reactions || [];
+  const thanked = reactions.some((row) => row.user_id === sessionUser.id);
+  const audio = item.audio_path ? remoteAudioUrls.get(item.audio_path) : "";
+  const actions = [
+    !state.suspended ? h("button", {
+      type: "button",
+      class: thanked ? "btn btn-primary" : "btn btn-secondary",
+      "aria-pressed": thanked ? "true" : "false",
+      dataset: { action: "thanks-remote", id: item.id, thanks: thanked ? "0" : "1" },
+      text: `Merci pour ce partage${reactions.length ? ` · ${reactions.length}` : ""}`
+    }) : null
+  ];
+  if (mine) {
+    actions.push(h("button", { type: "button", class: "btn btn-danger", dataset: { action: "delete-content", kind: "testimony", id: item.id }, text: "Supprimer" }));
+  } else if (!state.suspended) {
+    actions.push(h("button", { type: "button", class: "btn btn-ghost", dataset: { action: "report", kind: "testimony", id: item.id }, text: "Signaler" }));
+    actions.push(h("button", { type: "button", class: "btn btn-ghost", dataset: { action: "block", id: item.author_id }, text: "Bloquer" }));
+    if (isMod()) {
+      actions.push(h("button", {
+        type: "button",
+        class: "btn btn-secondary",
+        dataset: { action: "moderate", kind: "testimony", id: item.id, status: item.moderation_status === "hidden" ? "visible" : "hidden" },
+        text: item.moderation_status === "hidden" ? "Rétablir" : "Retirer"
+      }));
+    }
+  }
+  return h("article", { class: "card stack" }, [
+    h("div", { class: "post-head" }, [
+      h("strong", { text: item.title }),
+      h("span", { class: "badge", text: categoryLabel(item.category) }),
+      badge(item.moderation_status)
+    ]),
+    h("p", { class: "meta", text: [authorOf(item), item.experience_date ? formatDay(item.experience_date) : "", item.loved_one_label ? `En lien avec ${item.loved_one_label}` : ""].filter(Boolean).join(" · ") }),
+    h("p", { class: "post-body", text: item.body }),
+    audio ? h("audio", { controls: true, src: audio, preload: "none" }) : null,
+    h("div", { class: "row-actions" }, actions)
+  ]);
+}
+
+function renderTestimonyForm() {
+  const story = state.editId ? library.testimonies.find((item) => item.id === state.editId) : null;
+  if (state.editId && !story) return stack([h("article", { class: "card" }, [h("p", { text: "Ce témoignage n'est plus disponible." })])]);
+  const category = testimonyDraft.category || story?.category || "";
+  return stack([
+    h("form", { id: "testimony-form", class: "card stack", dataset: { action: "save-testimony" } }, [
+      field("Titre", h("input", {
+        name: "title",
+        type: "text",
+        required: "required",
+        minlength: "2",
+        maxlength: "120",
+        value: story?.title || ""
+      })),
+      h("div", { class: "stack" }, [
+        h("span", { text: "Catégorie" }),
+        h("div", { class: "chips" }, TESTIMONY_CATEGORIES.map((item) => h("button", {
+          type: "button",
+          class: "chip",
+          "aria-pressed": item.id === category ? "true" : "false",
+          dataset: { action: "testimony-category", value: item.id },
+          text: item.label
+        }))),
+        h("input", { type: "hidden", id: "testimony-category", name: "category", value: category })
+      ]),
+      field("Ton récit", h("textarea", {
+        id: "testimony-text",
+        name: "text",
+        rows: "7",
+        maxlength: "4000",
+        required: "required",
+        value: story?.text || ""
+      }), "Une expérience, avec tes mots. Sans promesse de contact, sans publicité."),
+      h("button", { type: "button", class: "btn btn-secondary mic-button", dataset: { action: "dictate", target: "testimony-text" }, text: "Dicter" }),
+      field("Date (facultatif)", h("input", {
+        name: "date",
+        type: "date",
+        min: "1800-01-01",
+        max: todayISO(),
+        value: story?.experienceDate || ""
+      })),
+      field("En lien avec un proche (facultatif)", h("select", { name: "lovedOne" }, [
+        h("option", { value: "", text: "Aucun", selected: !(story?.lovedOneId) }),
+        library.lovedOnes.map((person) => h("option", {
+          value: person.id,
+          text: person.name,
+          selected: person.id === story?.lovedOneId
+        }))
+      ])),
+      h("div", { class: "stack" }, [
+        h("span", { text: "Photo (facultatif)" }),
+        testimonyPhotoNode(story),
+        h("label", { class: "btn btn-secondary", for: "testimony-photo", text: "Choisir une photo" }),
+        h("input", { id: "testimony-photo", class: "visually-hidden", type: "file", accept: "image/*" })
+      ]),
+      h("div", { class: "stack", id: "audio-panel" }, audioPanelNodes(story)),
+      h("p", { class: "form-error", role: "alert" }),
+      h("button", { type: "submit", class: "btn btn-primary btn-block", text: state.editId ? "Enregistrer les modifications" : "Enregistrer le témoignage" })
+    ])
+  ]);
+}
+
+function testimonyPhotoNode(story) {
+  const url = testimonyDraft.photoPreviewUrl || (!testimonyDraft.removePhoto && story?.photoId ? photoUrls.get(story.photoId) : "");
+  return h("div", { id: "testimony-preview-wrap", class: "stack", hidden: !url }, url ? [
+    h("img", { class: "portrait", src: url, alt: "Aperçu de la photo" }),
+    h("button", { type: "button", class: "btn btn-ghost", dataset: { action: "remove-testimony-photo" }, text: "Retirer la photo" })
+  ] : []);
+}
+
+function audioPanelNodes(story) {
+  const url = testimonyDraft.audioPreviewUrl || (!testimonyDraft.removeAudio && story?.audioId ? localAudioUrls.get(story.audioId) : "");
+  return [
+    h("span", { text: "Son (facultatif)" }),
+    h("p", { class: "hint", text: "Utile pour une EVP ou une TCI. 3 minutes et 8 Mo maximum. Le son reste sur cet appareil tant qu'il n'est pas partagé." }),
+    h("p", { id: "audio-status", class: "meta", text: testimonyDraft.recording ? "Enregistrement…" : "" }),
+    url ? h("audio", { id: "audio-preview", controls: true, src: url, preload: "none" }) : null,
+    h("div", { class: "row-actions" }, [
+      h("button", {
+        type: "button",
+        class: "btn btn-secondary",
+        dataset: { action: testimonyDraft.recording ? "stop-audio" : "record-audio" },
+        text: testimonyDraft.recording ? "Arrêter" : "Enregistrer un son"
+      }),
+      h("label", { class: "btn btn-secondary", for: "testimony-audio", text: "Choisir un fichier" }),
+      url ? h("button", { type: "button", class: "btn btn-ghost", dataset: { action: "remove-testimony-audio" }, text: "Retirer le son" }) : null
+    ]),
+    h("input", { id: "testimony-audio", class: "visually-hidden", type: "file", accept: "audio/*" })
+  ];
+}
+
+function paintTestimonyPhoto() {
+  const wrap = document.getElementById("testimony-preview-wrap");
+  if (!wrap) return;
+  const story = state.editId ? library.testimonies.find((item) => item.id === state.editId) : null;
+  const url = testimonyDraft.photoPreviewUrl || (!testimonyDraft.removePhoto && story?.photoId ? photoUrls.get(story.photoId) : "");
+  wrap.hidden = !url;
+  wrap.replaceChildren(...(url ? [
+    h("img", { class: "portrait", src: url, alt: "Aperçu de la photo" }),
+    h("button", { type: "button", class: "btn btn-ghost", dataset: { action: "remove-testimony-photo" }, text: "Retirer la photo" })
+  ] : []));
+}
+
+function paintAudioPanel() {
+  const panel = document.getElementById("audio-panel");
+  if (!panel) return;
+  const story = state.editId ? library.testimonies.find((item) => item.id === state.editId) : null;
+  panel.replaceChildren(...audioPanelNodes(story));
+}
+
+function setTestimonyAudio(blob, type) {
+  if (testimonyDraft.audioPreviewUrl) URL.revokeObjectURL(testimonyDraft.audioPreviewUrl);
+  testimonyDraft.audioBlob = blob;
+  testimonyDraft.audioType = type;
+  testimonyDraft.audioPreviewUrl = URL.createObjectURL(blob);
+  testimonyDraft.removeAudio = false;
+  testimonyDraft.recording = false;
+  paintAudioPanel();
+}
+
+let discardRecording = false;
+
+function finishRecording(discard) {
+  window.clearTimeout(recordLimitTimer);
+  window.clearInterval(recordTick);
+  testimonyDraft.recording = false;
+  const recorder = mediaRecorder;
+  mediaRecorder = null;
+  if (recorder && recorder.state !== "inactive") {
+    discardRecording = discard;
+    try { recorder.stop(); } catch { recordStream?.getTracks().forEach((track) => track.stop()); }
+  } else {
+    discardRecording = false;
+    recordStream?.getTracks().forEach((track) => track.stop());
+    recordStream = null;
+  }
+  if (discard) paintAudioPanel();
+}
+
+async function startRecording() {
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    toast("L'enregistrement n'est pas disponible ici. Tu peux choisir un fichier audio.");
+    return;
+  }
+  try {
+    recordStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const preferred = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
+    const mime = preferred.find((item) => MediaRecorder.isTypeSupported(item)) || "";
+    mediaRecorder = new MediaRecorder(recordStream, mime ? { mimeType: mime } : undefined);
+    recordChunks = [];
+    mediaRecorder.ondataavailable = (event) => {
+      if (event.data?.size) recordChunks.push(event.data);
+    };
+    const recorder = mediaRecorder;
+    recorder.onstop = () => {
+      recordStream?.getTracks().forEach((track) => track.stop());
+      recordStream = null;
+      const type = (recorder.mimeType || "audio/webm").split(";")[0];
+      const blob = new Blob(recordChunks, { type });
+      recordChunks = [];
+      if (discardRecording) {
+        discardRecording = false;
+        return;
+      }
+      if (!blob.size) return;
+      if (blob.size > 8 * 1024 * 1024) {
+        toast("Cet enregistrement est trop lourd (8 Mo maximum).");
+        testimonyDraft.recording = false;
+        paintAudioPanel();
+        return;
+      }
+      setTestimonyAudio(blob, type);
+    };
+    mediaRecorder.start();
+    testimonyDraft.recording = true;
+    paintAudioPanel();
+    recordLimitTimer = window.setTimeout(() => finishRecording(false), 180000);
+    recordTick = window.setInterval(() => {
+      const node = document.getElementById("audio-status");
+      if (!node || !testimonyDraft.recording) return;
+      const seconds = Math.min(180, Math.floor((Date.now() - (mediaRecorder?.__started || Date.now())) / 1000));
+      node.textContent = `Enregistrement… ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    }, 500);
+    mediaRecorder.__started = Date.now();
+  } catch {
+    finishRecording(true);
+    toast("Microphone indisponible ou autorisation refusée.");
+  }
+}
+
+function prepareTestimonyDraft() {
+  finishRecording(true);
+  if (testimonyDraft.photoPreviewUrl) pendingRevokes.push(testimonyDraft.photoPreviewUrl);
+  if (testimonyDraft.audioPreviewUrl) pendingRevokes.push(testimonyDraft.audioPreviewUrl);
+  const story = state.editId ? library.testimonies.find((item) => item.id === state.editId) : null;
+  testimonyDraft = {
+    category: story?.category || "",
+    photoBlob: null,
+    photoPreviewUrl: "",
+    removePhoto: false,
+    audioBlob: null,
+    audioPreviewUrl: "",
+    audioType: "",
+    removeAudio: false,
+    recording: false
+  };
+}
+
+function storyBlocked(title, text) {
+  return isBlocked(title) || isBlocked(text);
+}
+
+async function submitTestimony(form) {
+  const title = form.title.value;
+  const text = form.text.value;
+  if (storyBlocked(title, text)) {
+    setFormError(form, "Ce témoignage contient un mot qui n'est pas accepté ici : insulte, ou publicité pour une voyance ou un service payant.");
+    return;
+  }
+  try {
+    const editing = Boolean(state.editId);
+    const result = await saveTestimony({
+      id: state.editId,
+      title,
+      category: form.category.value,
+      text,
+      experienceDate: form.date.value || null,
+      lovedOneId: form.lovedOne.value || null,
+      photoBlob: testimonyDraft.photoBlob,
+      removePhoto: testimonyDraft.removePhoto && !testimonyDraft.photoBlob,
+      audioBlob: testimonyDraft.audioBlob,
+      audioType: testimonyDraft.audioType,
+      removeAudio: testimonyDraft.removeAudio && !testimonyDraft.audioBlob
+    });
+    forgetPhotos(result.removedPhotoIds);
+    forgetAudio(result.removedAudioIds);
+    await reload();
+    state.scrollTo = `testimony-${result.record.id}`;
+    toast(editing ? "Témoignage modifié." : "Témoignage enregistré sur cet appareil.");
+    await show("testimonies", { editId: null });
+  } catch (error) {
+    setFormError(form, localErrorMessage(error));
+  }
+}
+
+async function removeTestimony(id) {
+  const story = library.testimonies.find((item) => item.id === id);
+  if (!story) return;
+  const ok = await confirmDialog({
+    title: "Supprimer ce témoignage ?",
+    message: story.sharedId
+      ? "Il sera retiré de cet appareil et de la communauté."
+      : "Il sera retiré de cet appareil.",
+    confirmLabel: "Supprimer",
+    danger: true
+  });
+  if (!ok) return;
+  if (story.sharedId && supabase) {
+    try { await deleteContent(supabase, "testimony", story.sharedId); } catch { /* le récit local part quand même */ }
+  }
+  const result = await deleteTestimony(id);
+  await reload();
+  toast("Témoignage supprimé.");
+  await render();
+  forgetPhotos(result.removedPhotoIds);
+  forgetAudio(result.removedAudioIds);
+}
+
+async function shareTestimony(id) {
+  const story = library.testimonies.find((item) => item.id === id);
+  if (!story || !canShare()) return;
+  if (storyBlocked(story.title, story.text)) {
+    toast("Ce témoignage contient un mot qui n'est pas accepté ici.");
+    return;
+  }
+  const ok = await confirmDialog({
+    title: "Partager ce témoignage ?",
+    message: "Les membres connectés pourront le lire. Memor'ia ne promet pas un contact avec la personne disparue. Le prénom du proche, s'il est indiqué, sera visible.",
+    confirmLabel: "Partager",
+    danger: false
+  });
+  if (!ok) return;
+  try {
+    let audioPath = null;
+    if (story.audioId) {
+      const audio = await getAudio(story.audioId);
+      if (audio?.blob) audioPath = await uploadTestimonyAudio(supabase, sessionUser.id, story.id, audio.blob, audio.contentType);
+    }
+    const person = story.lovedOneId ? library.lovedOnes.find((item) => item.id === story.lovedOneId) : null;
+    const published = await publishTestimony(supabase, sessionUser.id, {
+      title: story.title,
+      category: story.category,
+      body: story.text,
+      experienceDate: story.experienceDate,
+      lovedOneLabel: person?.name || null,
+      audioPath
+    });
+    await attachTestimonyShare(story.id, published.id, published.audio_path || audioPath);
+    await reload();
+    await refreshRemote();
+    toast("Témoignage partagé avec la communauté.");
+    await render();
+  } catch (error) {
+    toast(mapWriteError(error));
+  }
+}
+
 function renderChat() {
   const nodes = [
     h("article", { class: "card" }, [
@@ -1045,6 +1614,7 @@ function clearDraftsIfLeaving(next) {
     for (const item of memoryDraft.newBlobs) URL.revokeObjectURL(item.url);
     memoryDraft = { newBlobs: [], keepPhotoIds: [] };
   }
+  if (state.screen === "testimony-form" && next !== "testimony-form") prepareTestimonyDraft();
 }
 
 async function show(screen, extra = {}) {
@@ -1055,10 +1625,11 @@ async function show(screen, extra = {}) {
   state.screen = screen;
   if (Object.prototype.hasOwnProperty.call(extra, "personId")) state.personId = extra.personId;
   if (Object.prototype.hasOwnProperty.call(extra, "editId")) state.editId = extra.editId;
-  else if (screen !== "person-form" && screen !== "memory-form") state.editId = null;
+  else if (!["person-form", "memory-form", "testimony-form"].includes(screen)) state.editId = null;
   if (screen !== "person") state.guestEditId = null;
   if (screen === "person-form") preparePersonDraft();
   if (screen === "memory-form") prepareMemoryDraft();
+  if (screen === "testimony-form") prepareTestimonyDraft();
   await render({ scroll: true });
 }
 
@@ -1089,6 +1660,22 @@ async function guardLeave() {
       : Boolean(form.text.value.trim() || form.date.value || memoryDraft.newBlobs.length);
     if (!dirty) return true;
     return confirmDialog({ title: "Abandonner les modifications ?", message: "Ce souvenir n'est pas encore enregistré.", confirmLabel: "Abandonner", danger: true });
+  }
+  if (state.screen === "testimony-form") {
+    const form = document.getElementById("testimony-form");
+    if (!form) return true;
+    const story = state.editId ? library.testimonies.find((item) => item.id === state.editId) : null;
+    const dirty = story
+      ? form.title.value.trim() !== story.title
+        || form.text.value.trim() !== story.text
+        || form.category.value !== story.category
+        || (form.date.value || "") !== (story.experienceDate || "")
+        || (form.lovedOne.value || "") !== (story.lovedOneId || "")
+        || testimonyDraft.photoBlob || testimonyDraft.removePhoto
+        || testimonyDraft.audioBlob || testimonyDraft.removeAudio || testimonyDraft.recording
+      : Boolean(form.title.value.trim() || form.text.value.trim() || form.category.value || form.date.value || form.lovedOne.value || testimonyDraft.photoBlob || testimonyDraft.audioBlob || testimonyDraft.recording);
+    if (!dirty) return true;
+    return confirmDialog({ title: "Abandonner les modifications ?", message: "Ce témoignage n'est pas encore enregistré.", confirmLabel: "Abandonner", danger: true });
   }
   return true;
 }
@@ -1234,6 +1821,17 @@ async function refreshRemote() {
   } catch {
     state.remoteError = "offline";
   }
+  if (!sessionUser || !termsOk()) {
+    communityTestimonies = [];
+    return;
+  }
+  try {
+    communityTestimonies = await loadTestimonies(supabase, sessionUser.id, { moderator: isMod() });
+    state.testimonyRemote = "";
+  } catch {
+    communityTestimonies = [];
+    state.testimonyRemote = "schema";
+  }
 }
 
 async function bootRemote() {
@@ -1251,8 +1849,9 @@ async function bootRemote() {
       if (!ready || !changed) return;
       profile = null;
       forumPosts = [];
+      communityTestimonies = [];
       await refreshRemote();
-      if (["account", "forum", "chat"].includes(state.screen)) await render();
+      if (["account", "forum", "chat", "testimonies"].includes(state.screen)) await render();
     });
     if (sessionUser) await refreshRemote();
     if (location.search.includes("code=") || location.hash.includes("access_token")) {
@@ -1586,6 +2185,50 @@ async function compressImage(file) {
   return blob;
 }
 
+function audioContentType(file) {
+  const raw = String(file.type || "").split(";")[0].trim().toLowerCase();
+  if (raw === "audio/mp3") return "audio/mpeg";
+  if (raw.startsWith("audio/")) return raw;
+  const name = file.name || "";
+  if (/\.mp3$/i.test(name)) return "audio/mpeg";
+  if (/\.(m4a|mp4)$/i.test(name)) return "audio/mp4";
+  if (/\.wav$/i.test(name)) return "audio/wav";
+  if (/\.ogg$/i.test(name)) return "audio/ogg";
+  return "";
+}
+
+async function onTestimonyPhoto(input) {
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  try {
+    const blob = await compressImage(file);
+    if (testimonyDraft.photoPreviewUrl) URL.revokeObjectURL(testimonyDraft.photoPreviewUrl);
+    testimonyDraft.photoBlob = blob;
+    testimonyDraft.photoPreviewUrl = URL.createObjectURL(blob);
+    testimonyDraft.removePhoto = false;
+    paintTestimonyPhoto();
+  } catch (error) {
+    toast(localErrorMessage(error));
+  }
+}
+
+function onTestimonyAudio(input) {
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  const type = audioContentType(file);
+  if (!type) {
+    toast("Ce fichier audio n'est pas reconnu. Essaie un MP3, M4A, WAV ou WebM.");
+    return;
+  }
+  if (file.size > 8 * 1024 * 1024) {
+    toast("Le son est trop lourd (8 Mo maximum, environ 3 minutes).");
+    return;
+  }
+  setTestimonyAudio(file, type);
+}
+
 async function onPersonPhoto(input) {
   const file = input.files?.[0];
   input.value = "";
@@ -1703,6 +2346,8 @@ function bind() {
     }
     if (event.target.id === "person-photo") void onPersonPhoto(event.target);
     if (event.target.id === "memory-photos") void onMemoryPhotos(event.target);
+    if (event.target.id === "testimony-photo") void onTestimonyPhoto(event.target);
+    if (event.target.id === "testimony-audio") onTestimonyAudio(event.target);
   });
 
   document.addEventListener("input", (event) => {
@@ -1726,6 +2371,60 @@ async function handleAction(action, button) {
   if (action === "edit-person") return navigate("person-form", { personId: button.dataset.id, editId: button.dataset.id });
   if (action === "add-memory") return navigate("memory-form", { personId: state.personId, editId: null });
   if (action === "edit-memory") return navigate("memory-form", { personId: state.personId, editId: button.dataset.id });
+  if (action === "add-testimony") return navigate("testimony-form", { editId: null });
+  if (action === "edit-testimony") return navigate("testimony-form", { editId: button.dataset.id });
+  if (action === "filter-testimony") {
+    state.testimonyFilter = button.dataset.value || "all";
+    await render();
+    return;
+  }
+  if (action === "testimony-category") {
+    testimonyDraft.category = button.dataset.value || "";
+    const input = document.getElementById("testimony-category");
+    if (input) input.value = testimonyDraft.category;
+    document.querySelectorAll("[data-action='testimony-category']").forEach((chip) => {
+      chip.setAttribute("aria-pressed", chip.dataset.value === testimonyDraft.category ? "true" : "false");
+    });
+    return;
+  }
+  if (action === "record-audio") return startRecording();
+  if (action === "stop-audio") {
+    finishRecording(false);
+    return;
+  }
+  if (action === "remove-testimony-photo") {
+    if (testimonyDraft.photoPreviewUrl) URL.revokeObjectURL(testimonyDraft.photoPreviewUrl);
+    testimonyDraft.photoPreviewUrl = "";
+    testimonyDraft.photoBlob = null;
+    testimonyDraft.removePhoto = true;
+    paintTestimonyPhoto();
+    return;
+  }
+  if (action === "remove-testimony-audio") {
+    if (testimonyDraft.audioPreviewUrl) URL.revokeObjectURL(testimonyDraft.audioPreviewUrl);
+    testimonyDraft.audioPreviewUrl = "";
+    testimonyDraft.audioBlob = null;
+    testimonyDraft.audioType = "";
+    testimonyDraft.removeAudio = true;
+    paintAudioPanel();
+    return;
+  }
+  if (action === "thanks-local") {
+    const story = library.testimonies.find((item) => item.id === button.dataset.id);
+    if (!story) return;
+    await setTestimonyThanks(story.id, !story.thanks);
+    await reload();
+    await render();
+    return;
+  }
+  if (action === "thanks-remote") {
+    await setTestimonyThanksRemote(supabase, sessionUser.id, button.dataset.id, button.dataset.thanks === "1");
+    await refreshRemote();
+    await render();
+    return;
+  }
+  if (action === "share-testimony") return shareTestimony(button.dataset.id);
+  if (action === "delete-testimony") return removeTestimony(button.dataset.id);
   if (action === "delete-person") return removePerson(button.dataset.id);
   if (action === "delete-memory") return removeMemory(button.dataset.id);
   if (action === "delete-guest") return removeGuest(button.dataset.id);
@@ -1850,6 +2549,11 @@ async function handleAction(action, button) {
     if (!ok) return;
     try {
       await deleteContent(supabase, button.dataset.kind, button.dataset.id);
+      if (button.dataset.kind === "testimony") {
+        const local = library.testimonies.find((item) => item.sharedId === button.dataset.id);
+        if (local) await attachTestimonyShare(local.id, null, null);
+        await reload();
+      }
       await refreshRemote();
       toast("Message supprimé.");
       await render();
@@ -1947,6 +2651,7 @@ async function handleSubmit(form) {
   const action = form.dataset.action;
   if (action === "save-person") return savePerson(form);
   if (action === "save-memory") return submitMemory(form);
+  if (action === "save-testimony") return submitTestimony(form);
   if (action === "save-guest") return saveGuest(form);
   if (action === "save-post") return savePost(form);
   if (action === "save-reply") return saveReply(form);
