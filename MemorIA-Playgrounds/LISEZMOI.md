@@ -31,10 +31,11 @@ La première fois, l'appareil peut demander le micro ou les photos. C'est seulem
 
 C'est le cas le plus simple. Swift Playgrounds sur Mac ouvre cette app comme une app iPad (« conçue pour iPad »).
 
-1. Installe **Swift Playgrounds** depuis le Mac App Store.
-2. Ouvre Swift Playgrounds.
-3. Choisis **Ouvrir**, puis le dossier `MemorIA.swiftpm` (tu peux aussi double-cliquer dessus).
-4. Appuie sur **▶**.
+1. Si Swift Playgrounds est déjà ouvert, quitte-le complètement (menu Playgrounds, **Quitter**), puis rouvre-le.
+2. Installe **Swift Playgrounds** depuis le Mac App Store s'il n'est pas déjà là.
+3. Choisis **Ouvrir**, puis le dossier `MemorIA.swiftpm` (tu peux aussi double-cliquer dessus). N'ouvre pas le dossier parent du ZIP.
+4. N'ajoute pas de paquet Swift (pas de dépendance). Le projet n'en a aucune.
+5. Appuie sur **▶**.
 
 Si un écran dit que les souvenirs n'ont pas pu être lus, appuie sur **Continuer quand même**. L'app s'ouvre avec un carnet vide au lieu de se fermer. Les numéros 3114 et 112 s'affichent : sur Mac, l'appel se fait depuis un téléphone. Pour une photo, tu peux utiliser **Importer une image** si le sélecteur de photos ne s'ouvre pas.
 
