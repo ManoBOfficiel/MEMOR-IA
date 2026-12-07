@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct WrapLayout: Layout {
     var spacing: CGFloat = 8
@@ -286,6 +287,7 @@ struct PersonAvatar: View {
 }
 
 struct CrisisResources: View {
+    @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var scheme
     @Environment(\.openURL) private var openURL
 
@@ -303,9 +305,12 @@ struct CrisisResources: View {
 
     private func crisisLink(number: String, detail: String, url: String) -> some View {
         Button {
-            if let destination = URL(string: url) {
-                openURL(destination)
+            guard let destination = URL(string: url) else { return }
+            if ProcessInfo.processInfo.isiOSAppOnMac {
+                app.showToast("Sur Mac, appelle le \(number) depuis ton téléphone. \(detail)")
+                return
             }
+            openURL(destination)
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -464,6 +469,26 @@ struct PhotoViewer: View {
             }
             .padding(16)
         }
+    }
+}
+
+struct SafeImageButton: View {
+    var title: String = "Importer une image"
+    var allowMultiple = false
+    var onData: ([Data]) -> Void
+    @State private var show = false
+
+    var body: some View {
+        MemoriaButton(title: title, kind: .secondary) { show = true }
+            .fileImporter(isPresented: $show, allowedContentTypes: [.image], allowsMultipleSelection: allowMultiple) { result in
+                switch result {
+                case .success(let urls):
+                    let files = urls.compactMap { MediaStore.readSecurityScoped($0) }
+                    if !files.isEmpty { onData(files) }
+                case .failure:
+                    break
+                }
+            }
     }
 }
 

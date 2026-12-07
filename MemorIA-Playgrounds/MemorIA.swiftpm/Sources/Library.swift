@@ -1,5 +1,4 @@
 import Foundation
-import SwiftData
 
 struct LovedOneDraft {
     var name: String
@@ -38,48 +37,38 @@ struct TestimonyDraft {
 
 @MainActor
 enum Library {
-    static func lovedOnes(_ context: ModelContext) -> [LovedOne] {
-        fetched(LovedOne.self, context)
+    static func lovedOnes(_ journal: Journal) -> [LovedOne] {
+        journal.lovedOnes
             .filter { $0.deletedAt == nil }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
-    static func memories(of personID: UUID, _ context: ModelContext) -> [MemoryEntry] {
-        fetched(MemoryEntry.self, context)
+    static func memories(of personID: UUID, _ journal: Journal) -> [MemoryEntry] {
+        journal.memories
             .filter { $0.deletedAt == nil && $0.lovedOneID == personID }
             .sorted { sortKey($0) > sortKey($1) }
     }
 
-    static func allMemories(_ context: ModelContext) -> [MemoryEntry] {
-        fetched(MemoryEntry.self, context).filter { $0.deletedAt == nil }
-    }
-
-    static func notes(of personID: UUID, _ context: ModelContext) -> [GuestbookEntry] {
-        fetched(GuestbookEntry.self, context)
+    static func notes(of personID: UUID, _ journal: Journal) -> [GuestbookEntry] {
+        journal.notes
             .filter { $0.deletedAt == nil && $0.lovedOneID == personID }
             .sorted { $0.createdAt > $1.createdAt }
     }
 
-    static func allNotes(_ context: ModelContext) -> [GuestbookEntry] {
-        fetched(GuestbookEntry.self, context)
-            .filter { $0.deletedAt == nil }
-            .sorted { $0.createdAt > $1.createdAt }
+    static func testimonies(_ journal: Journal) -> [Testimony] {
+        journal.testimonies.sorted { $0.updatedAt > $1.updatedAt }
     }
 
-    static func testimonies(_ context: ModelContext) -> [Testimony] {
-        fetched(Testimony.self, context).sorted { $0.updatedAt > $1.updatedAt }
+    static func chat(_ journal: Journal) -> [ChatTurn] {
+        journal.chat.sorted { $0.createdAt < $1.createdAt }
     }
 
-    static func chat(_ context: ModelContext) -> [ChatTurn] {
-        fetched(ChatTurn.self, context).sorted { $0.createdAt < $1.createdAt }
-    }
-
-    static func person(_ id: UUID, _ context: ModelContext) -> LovedOne? {
-        lovedOnes(context).first { $0.uuid == id }
+    static func person(_ id: UUID, _ journal: Journal) -> LovedOne? {
+        lovedOnes(journal).first { $0.uuid == id }
     }
 
     @discardableResult
-    static func saveLovedOne(_ draft: LovedOneDraft, existingID: UUID?, context: ModelContext) throws -> LovedOne {
+    static func saveLovedOne(_ draft: LovedOneDraft, existingID: UUID?, journal: Journal) throws -> LovedOne {
         let name = French.cleanLine(draft.name, max: 80)
         let relation = French.cleanLine(draft.relation, max: 40)
         if name.isEmpty { throw LibraryError.name }
@@ -87,10 +76,9 @@ enum Library {
         let birth = blankToNil(draft.birthDate)
         let death = blankToNil(draft.deathDate)
         if !Safety.datesAreOrdered(birth, death) { throw LibraryError.dates }
-        let existing = existingID.flatMap { person($0, context) }
+        let existing = existingID.flatMap { person($0, journal) }
         if existingID != nil && existing == nil { throw LibraryError.missing }
-        let isNew = existing == nil
-        let record = existing ?? LovedOne()
+        var record = existing ?? LovedOne()
         let previousPhoto = record.photoFilename
         var createdFile: String?
         if let jpeg = draft.newJPEG {
@@ -108,16 +96,13 @@ enum Library {
         } else if draft.removePhoto {
             record.photoFilename = nil
         }
-        if isNew {
+        if existing == nil {
             record.createdAt = record.updatedAt
-            context.insert(record)
         }
         do {
-            try context.save()
+            try journal.putLoved(record)
         } catch {
             if let createdFile { MediaStore.remove(createdFile) }
-            record.photoFilename = previousPhoto
-            if isNew { context.delete(record) }
             throw LibraryError.saveFailed
         }
         if let createdFile, let previousPhoto, previousPhoto != createdFile {
@@ -129,31 +114,42 @@ enum Library {
         return record
     }
 
-    static func deleteLovedOne(_ id: UUID, context: ModelContext) throws {
-        guard let record = fetched(LovedOne.self, context).first(where: { $0.uuid == id && $0.deletedAt == nil }) else { return }
+    static func deleteLovedOne(_ id: UUID, journal: Journal) throws {
+        guard var record = journal.lovedOnes.first(where: { $0.uuid == id && $0.deletedAt == nil }) else { return }
         let now = Date()
         record.deletedAt = now
         record.updatedAt = now
         record.syncState = "pending"
         let photo = record.photoFilename
         record.photoFilename = nil
-        let memories = fetched(MemoryEntry.self, context).filter { $0.lovedOneID == id && $0.deletedAt == nil }
-        let notes = fetched(GuestbookEntry.self, context).filter { $0.lovedOneID == id && $0.deletedAt == nil }
-        let photos = memories.flatMap(\.photoFilenames)
-        for memory in memories {
-            memory.deletedAt = now
-            memory.updatedAt = now
-            memory.syncState = "pending"
-            memory.photoFilenames = []
+        var memories = journal.memories
+        var notes = journal.notes
+        let photos = memories.filter { $0.lovedOneID == id && $0.deletedAt == nil }.flatMap(\.photoFilenames)
+        for index in memories.indices where memories[index].lovedOneID == id && memories[index].deletedAt == nil {
+            memories[index].deletedAt = now
+            memories[index].updatedAt = now
+            memories[index].syncState = "pending"
+            memories[index].photoFilenames = []
         }
-        for note in notes {
-            note.deletedAt = now
-            note.updatedAt = now
-            note.syncState = "pending"
+        for index in notes.indices where notes[index].lovedOneID == id && notes[index].deletedAt == nil {
+            notes[index].deletedAt = now
+            notes[index].updatedAt = now
+            notes[index].syncState = "pending"
+        }
+        let previousLoved = journal.lovedOnes
+        let previousMemories = journal.memories
+        let previousNotes = journal.notes
+        journal.memories = memories
+        journal.notes = notes
+        if let index = journal.lovedOnes.firstIndex(where: { $0.uuid == record.uuid }) {
+            journal.lovedOnes[index] = record
         }
         do {
-            try context.save()
+            try journal.persist()
         } catch {
+            journal.lovedOnes = previousLoved
+            journal.memories = previousMemories
+            journal.notes = previousNotes
             throw LibraryError.saveFailed
         }
         MediaStore.remove(photo)
@@ -161,22 +157,21 @@ enum Library {
     }
 
     @discardableResult
-    static func saveMemory(_ draft: MemoryDraft, existingID: UUID?, lovedOneID: UUID, context: ModelContext) throws -> MemoryEntry {
+    static func saveMemory(_ draft: MemoryDraft, existingID: UUID?, lovedOneID: UUID, journal: Journal) throws -> MemoryEntry {
         let text = French.cleanText(draft.text, max: 4000)
         let keep = draft.keep.filter { !$0.isEmpty }
         if text.isEmpty && keep.isEmpty && draft.newJPEGs.isEmpty { throw LibraryError.memory }
         if keep.count + draft.newJPEGs.count > 4 { throw LibraryError.photos }
-        guard person(lovedOneID, context) != nil else { throw LibraryError.missing }
+        guard person(lovedOneID, journal) != nil else { throw LibraryError.missing }
         let existing = existingID.flatMap { id in
-            fetched(MemoryEntry.self, context).first { $0.uuid == id && $0.deletedAt == nil && $0.lovedOneID == lovedOneID }
+            journal.memories.first { $0.uuid == id && $0.deletedAt == nil && $0.lovedOneID == lovedOneID }
         }
         if existingID != nil && existing == nil { throw LibraryError.missing }
         var created: [String] = []
         for jpeg in draft.newJPEGs {
             created.append(try MediaStore.write(jpeg, ext: "jpg"))
         }
-        let isNew = existing == nil
-        let record = existing ?? MemoryEntry(lovedOneID: lovedOneID)
+        var record = existing ?? MemoryEntry(lovedOneID: lovedOneID)
         let previous = record.photoFilenames
         record.text = text
         record.memoryDate = blankToNil(draft.memoryDate)
@@ -184,20 +179,18 @@ enum Library {
         record.updatedAt = Date()
         record.deletedAt = nil
         record.syncState = "pending"
-        if isNew {
+        if existing == nil {
             record.createdAt = record.updatedAt
-            context.insert(record)
         }
-        if let loved = person(lovedOneID, context) {
+        if var loved = person(lovedOneID, journal) {
             loved.updatedAt = record.updatedAt
             loved.syncState = "pending"
+            replaceLoved(loved, in: journal)
         }
         do {
-            try context.save()
+            try journal.putMemory(record)
         } catch {
             for filename in created { MediaStore.remove(filename) }
-            record.photoFilenames = previous
-            if isNew { context.delete(record) }
             throw LibraryError.saveFailed
         }
         let retained = Set(record.photoFilenames)
@@ -207,8 +200,8 @@ enum Library {
         return record
     }
 
-    static func deleteMemory(_ id: UUID, context: ModelContext) throws {
-        guard let memory = fetched(MemoryEntry.self, context).first(where: { $0.uuid == id && $0.deletedAt == nil }) else { return }
+    static func deleteMemory(_ id: UUID, journal: Journal) throws {
+        guard var memory = journal.memories.first(where: { $0.uuid == id && $0.deletedAt == nil }) else { return }
         let now = Date()
         let photos = memory.photoFilenames
         memory.deletedAt = now
@@ -216,7 +209,7 @@ enum Library {
         memory.syncState = "pending"
         memory.photoFilenames = []
         do {
-            try context.save()
+            try journal.putMemory(memory)
         } catch {
             throw LibraryError.saveFailed
         }
@@ -224,77 +217,84 @@ enum Library {
     }
 
     @discardableResult
-    static func saveGuest(_ draft: GuestDraft, existingID: UUID?, lovedOneID: UUID, context: ModelContext) throws -> GuestbookEntry {
+    static func saveGuest(_ draft: GuestDraft, existingID: UUID?, lovedOneID: UUID, journal: Journal) throws -> GuestbookEntry {
         let message = French.cleanText(draft.message, max: 1000)
         let author = French.cleanLine(draft.author, max: 40)
         if message.isEmpty { throw LibraryError.message }
-        guard person(lovedOneID, context) != nil else { throw LibraryError.missing }
+        guard person(lovedOneID, journal) != nil else { throw LibraryError.missing }
         let existing = existingID.flatMap { id in
-            fetched(GuestbookEntry.self, context).first { $0.uuid == id && $0.deletedAt == nil && $0.lovedOneID == lovedOneID }
+            journal.notes.first { $0.uuid == id && $0.deletedAt == nil && $0.lovedOneID == lovedOneID }
         }
         if existingID != nil && existing == nil { throw LibraryError.missing }
-        let isNew = existing == nil
-        let record = existing ?? GuestbookEntry(lovedOneID: lovedOneID)
+        var record = existing ?? GuestbookEntry(lovedOneID: lovedOneID)
         record.authorName = author.isEmpty ? "Anonyme" : author
         record.message = message
         record.updatedAt = Date()
         record.deletedAt = nil
         record.syncState = "pending"
-        if isNew {
+        if existing == nil {
             record.createdAt = record.updatedAt
-            context.insert(record)
         }
-        if let loved = person(lovedOneID, context) {
+        if var loved = person(lovedOneID, journal) {
             loved.updatedAt = record.updatedAt
             loved.syncState = "pending"
+            replaceLoved(loved, in: journal)
         }
         do {
-            try context.save()
+            try journal.putNote(record)
         } catch {
-            if isNew { context.delete(record) }
             throw LibraryError.saveFailed
         }
         return record
     }
 
-    static func deleteGuest(_ id: UUID, context: ModelContext) throws {
-        guard let note = fetched(GuestbookEntry.self, context).first(where: { $0.uuid == id && $0.deletedAt == nil }) else { return }
+    static func deleteGuest(_ id: UUID, journal: Journal) throws {
+        guard var note = journal.notes.first(where: { $0.uuid == id && $0.deletedAt == nil }) else { return }
         let now = Date()
         note.deletedAt = now
         note.updatedAt = now
         note.syncState = "pending"
         do {
-            try context.save()
+            try journal.putNote(note)
         } catch {
             throw LibraryError.saveFailed
         }
     }
 
     @discardableResult
-    static func addChat(role: String, content: String, crisis: Bool, context: ModelContext) throws -> ChatTurn {
+    static func addChat(role: String, content: String, crisis: Bool, journal: Journal) throws -> ChatTurn {
         let row = ChatTurn(role: role, content: French.cleanText(content, max: 4000), crisis: crisis)
-        context.insert(row)
-        try context.save()
+        journal.chat.append(row)
+        do {
+            try journal.persist()
+        } catch {
+            journal.chat.removeAll { $0.uuid == row.uuid }
+            throw LibraryError.saveFailed
+        }
         return row
     }
 
-    static func clearChat(_ context: ModelContext) throws {
-        for row in fetched(ChatTurn.self, context) {
-            context.delete(row)
+    static func clearChat(_ journal: Journal) throws {
+        let previous = journal.chat
+        journal.chat = []
+        do {
+            try journal.persist()
+        } catch {
+            journal.chat = previous
+            throw LibraryError.saveFailed
         }
-        try context.save()
     }
 
     @discardableResult
-    static func saveTestimony(_ draft: TestimonyDraft, existingID: UUID?, context: ModelContext) throws -> Testimony {
+    static func saveTestimony(_ draft: TestimonyDraft, existingID: UUID?, journal: Journal) throws -> Testimony {
         guard TestimonyCategory.matches(draft.category) != nil else { throw LibraryError.category }
         let title = French.cleanLine(draft.title, max: 120)
         let text = French.cleanText(draft.text, max: 4000)
         if title.isEmpty { throw LibraryError.title }
         if text.isEmpty { throw LibraryError.testimony }
-        let existing = existingID.flatMap { id in testimonies(context).first { $0.uuid == id } }
+        let existing = existingID.flatMap { id in testimonies(journal).first { $0.uuid == id } }
         if existingID != nil && existing == nil { throw LibraryError.missing }
-        if let lovedID = draft.lovedOneID, person(lovedID, context) == nil {
+        if let lovedID = draft.lovedOneID, person(lovedID, journal) == nil {
             throw LibraryError.missing
         }
         var createdAudio: String?
@@ -305,8 +305,7 @@ enum Library {
         if let jpeg = draft.newJPEG {
             createdPhoto = try MediaStore.write(jpeg, ext: "jpg")
         }
-        let isNew = existing == nil
-        let record = existing ?? Testimony(category: draft.category)
+        var record = existing ?? Testimony(category: draft.category)
         let previousAudio = record.audioFilename
         let previousPhoto = record.photoFilename
         record.category = draft.category
@@ -327,18 +326,14 @@ enum Library {
         } else if draft.removePhoto {
             record.photoFilename = nil
         }
-        if isNew {
+        if existing == nil {
             record.createdAt = record.updatedAt
-            context.insert(record)
         }
         do {
-            try context.save()
+            try journal.putTestimony(record)
         } catch {
             MediaStore.remove(createdAudio)
             MediaStore.remove(createdPhoto)
-            record.audioFilename = previousAudio
-            record.photoFilename = previousPhoto
-            if isNew { context.delete(record) }
             throw LibraryError.saveFailed
         }
         if record.audioFilename != previousAudio { MediaStore.remove(previousAudio) }
@@ -346,22 +341,26 @@ enum Library {
         return record
     }
 
-    static func deleteTestimony(_ id: UUID, context: ModelContext) throws {
-        guard let record = testimonies(context).first(where: { $0.uuid == id }) else { return }
+    static func deleteTestimony(_ id: UUID, journal: Journal) throws {
+        guard let record = journal.testimonies.first(where: { $0.uuid == id }) else { return }
         let audio = record.audioFilename
         let photo = record.photoFilename
-        context.delete(record)
+        let previous = journal.testimonies
+        journal.testimonies.removeAll { $0.uuid == id }
         do {
-            try context.save()
+            try journal.persist()
         } catch {
+            journal.testimonies = previous
             throw LibraryError.saveFailed
         }
         MediaStore.remove(audio)
         MediaStore.remove(photo)
     }
 
-    private static func fetched<T: PersistentModel>(_ type: T.Type, _ context: ModelContext) -> [T] {
-        (try? context.fetch(FetchDescriptor<T>())) ?? []
+    private static func replaceLoved(_ item: LovedOne, in journal: Journal) {
+        if let index = journal.lovedOnes.firstIndex(where: { $0.uuid == item.uuid }) {
+            journal.lovedOnes[index] = item
+        }
     }
 
     private static func sortKey(_ memory: MemoryEntry) -> String {
@@ -373,5 +372,67 @@ enum Library {
         guard let value else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
+extension Journal {
+    func putLoved(_ item: LovedOne) throws {
+        let previous = lovedOnes
+        if let index = lovedOnes.firstIndex(where: { $0.uuid == item.uuid }) {
+            lovedOnes[index] = item
+        } else {
+            lovedOnes.append(item)
+        }
+        do {
+            try persist()
+        } catch {
+            lovedOnes = previous
+            throw error
+        }
+    }
+
+    func putMemory(_ item: MemoryEntry) throws {
+        let previous = memories
+        if let index = memories.firstIndex(where: { $0.uuid == item.uuid }) {
+            memories[index] = item
+        } else {
+            memories.append(item)
+        }
+        do {
+            try persist()
+        } catch {
+            memories = previous
+            throw error
+        }
+    }
+
+    func putNote(_ item: GuestbookEntry) throws {
+        let previous = notes
+        if let index = notes.firstIndex(where: { $0.uuid == item.uuid }) {
+            notes[index] = item
+        } else {
+            notes.append(item)
+        }
+        do {
+            try persist()
+        } catch {
+            notes = previous
+            throw error
+        }
+    }
+
+    func putTestimony(_ item: Testimony) throws {
+        let previous = testimonies
+        if let index = testimonies.firstIndex(where: { $0.uuid == item.uuid }) {
+            testimonies[index] = item
+        } else {
+            testimonies.append(item)
+        }
+        do {
+            try persist()
+        } catch {
+            testimonies = previous
+            throw error
+        }
     }
 }

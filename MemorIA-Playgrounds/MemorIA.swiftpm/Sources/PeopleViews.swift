@@ -1,5 +1,4 @@
 import PhotosUI
-import SwiftData
 import SwiftUI
 
 private let relations = ["Maman", "Papa", "Grand-mère", "Grand-père", "Conjoint", "Conjointe", "Enfant", "Frère", "Sœur", "Ami", "Amie"]
@@ -67,9 +66,10 @@ struct PeopleFlow: View {
 
 struct PeopleListView: View {
     @Environment(\.colorScheme) private var scheme
-    @Query(sort: \LovedOne.updatedAt, order: .reverse) private var lovedOnes: [LovedOne]
-    @Query private var memories: [MemoryEntry]
-    @Query private var notes: [GuestbookEntry]
+    @Environment(Journal.self) private var journal
+    private var lovedOnes: [LovedOne] { journal.lovedOnes.sorted { $0.updatedAt > $1.updatedAt } }
+    private var memories: [MemoryEntry] { journal.memories }
+    private var notes: [GuestbookEntry] { journal.notes }
     let onAdd: () -> Void
     let onOpen: (UUID) -> Void
 
@@ -118,7 +118,7 @@ struct PeopleListView: View {
 struct PersonDetailView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var context
+    @Environment(Journal.self) private var journal
     @Environment(AppModel.self) private var app
     let personID: UUID
     let onEdit: () -> Void
@@ -126,9 +126,9 @@ struct PersonDetailView: View {
     let onEditMemory: (UUID) -> Void
     let onDeleted: () -> Void
 
-    @Query private var lovedOnes: [LovedOne]
-    @Query private var memories: [MemoryEntry]
-    @Query private var notes: [GuestbookEntry]
+    private var lovedOnes: [LovedOne] { journal.lovedOnes }
+    private var memories: [MemoryEntry] { journal.memories }
+    private var notes: [GuestbookEntry] { journal.notes }
     @State private var author = ""
     @State private var message = ""
     @State private var editingNote: UUID?
@@ -347,7 +347,7 @@ struct PersonDetailView: View {
                 GuestDraft(author: author, message: message),
                 existingID: editingNote,
                 lovedOneID: personID,
-                context: context
+                journal: journal
             )
             let edited = editingNote != nil
             resetGuest()
@@ -366,7 +366,7 @@ struct PersonDetailView: View {
 
     private func deletePerson() {
         do {
-            try Library.deleteLovedOne(personID, context: context)
+            try Library.deleteLovedOne(personID, journal: journal)
             app.showToast("Proche retiré de cet appareil.")
             onDeleted()
         } catch {
@@ -376,7 +376,7 @@ struct PersonDetailView: View {
 
     private func deleteMemory(_ id: UUID) {
         do {
-            try Library.deleteMemory(id, context: context)
+            try Library.deleteMemory(id, journal: journal)
             app.showToast("Souvenir supprimé.")
         } catch {
             app.showToast((error as? LocalizedError)?.errorDescription ?? "L'enregistrement n'a pas abouti.")
@@ -386,7 +386,7 @@ struct PersonDetailView: View {
 
     private func deleteNote(_ id: UUID) {
         do {
-            try Library.deleteGuest(id, context: context)
+            try Library.deleteGuest(id, journal: journal)
             if editingNote == id { resetGuest() }
             app.showToast("Hommage supprimé.")
         } catch {
@@ -412,7 +412,7 @@ struct PersonDetailView: View {
 struct PersonFormView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var context
+    @Environment(Journal.self) private var journal
     @Environment(AppModel.self) private var app
     let personID: UUID?
     let onSaved: (UUID) -> Void
@@ -495,6 +495,10 @@ struct PersonFormView: View {
                                 .stroke(MemoriaTheme.lineStrong(scheme), lineWidth: 1)
                         )
                 }
+                SafeImageButton(title: "Importer une image") { files in
+                    guard let data = files.first else { return }
+                    applyImportedPhoto(data)
+                }
             }
             if !formError.isEmpty { FormErrorText(message: formError) }
             MemoriaButton(title: personID == nil ? "Enregistrer" : "Enregistrer les modifications", fills: true) {
@@ -532,7 +536,7 @@ struct PersonFormView: View {
     private func load() {
         guard !didLoad else { return }
         didLoad = true
-        if let personID, let person = Library.person(personID, context) {
+        if let personID, let person = Library.person(personID, journal) {
             name = person.name
             relation = person.relation
             birth = person.birthDate
@@ -549,6 +553,14 @@ struct PersonFormView: View {
     private func takePhoto(_ item: PhotosPickerItem) async {
         do {
             let data = try await PhotoIntake.data(from: item)
+            applyImportedPhoto(data)
+        } catch {
+            app.showToast((error as? LocalizedError)?.errorDescription ?? "Cette photo n'a pas pu être lue. Essaie un JPEG ou un PNG.")
+        }
+    }
+
+    private func applyImportedPhoto(_ data: Data) {
+        do {
             newJPEG = try MediaStore.compress(data)
             removePhoto = false
         } catch {
@@ -568,7 +580,7 @@ struct PersonFormView: View {
                     removePhoto: removePhoto && newJPEG == nil
                 ),
                 existingID: personID,
-                context: context
+                journal: journal
             )
             app.showToast(personID == nil ? "Proche ajouté." : "Modifications enregistrées.")
             onSaved(record.uuid)
@@ -581,7 +593,7 @@ struct PersonFormView: View {
 struct MemoryFormView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var context
+    @Environment(Journal.self) private var journal
     @Environment(AppModel.self) private var app
     let personID: UUID
     let memoryID: UUID?
@@ -652,6 +664,20 @@ struct MemoryFormView: View {
                                 )
                         }
                     }
+                    SafeImageButton(title: "Importer des images", allowMultiple: true) { files in
+                        let room = 4 - keep.count - newJPEGs.count
+                        if room <= 0 {
+                            app.showToast("Quatre photos au maximum par souvenir.")
+                            return
+                        }
+                        for data in files.prefix(room) {
+                            if let jpeg = try? MediaStore.compress(data) {
+                                newJPEGs.append(jpeg)
+                            } else {
+                                app.showToast("Cette photo n'a pas pu être lue. Essaie un JPEG ou un PNG.")
+                            }
+                        }
+                    }
                 }
                 if !formError.isEmpty { FormErrorText(message: formError) }
                 MemoriaButton(title: memoryID == nil ? "Enregistrer le souvenir" : "Enregistrer les modifications", fills: true) {
@@ -699,12 +725,12 @@ struct MemoryFormView: View {
     private func load() {
         guard !didLoad else { return }
         didLoad = true
-        guard Library.person(personID, context) != nil else {
+        guard Library.person(personID, journal) != nil else {
             missing = true
             return
         }
         if let memoryID {
-            let memory = Library.memories(of: personID, context).first { $0.uuid == memoryID }
+            let memory = Library.memories(of: personID, journal).first { $0.uuid == memoryID }
             guard let memory else {
                 missing = true
                 return
@@ -745,7 +771,7 @@ struct MemoryFormView: View {
                 MemoryDraft(text: text, memoryDate: day, keep: keep, newJPEGs: newJPEGs),
                 existingID: memoryID,
                 lovedOneID: personID,
-                context: context
+                journal: journal
             )
             app.showToast(memoryID == nil ? "Souvenir enregistré." : "Souvenir modifié.")
             onSaved()

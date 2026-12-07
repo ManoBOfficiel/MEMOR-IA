@@ -25,14 +25,18 @@ Ouvre le ZIP. Tu obtiens un dossier. Dedans, ouvre `MemorIA-Playgrounds`. Le pro
 
 Les proches et les souvenirs marchent sans réseau. Le forum, le compte et IA MEMORIA ont besoin d'Internet.
 
-La première fois, iPad peut demander le micro ou les photos. C'est seulement si tu enregistres un témoignage ou si tu choisis une image.
+La première fois, l'appareil peut demander le micro ou les photos. C'est seulement si tu enregistres un témoignage ou si tu choisis une image.
 
 ## 4. Sur Mac
+
+C'est le cas le plus simple. Swift Playgrounds sur Mac ouvre cette app comme une app iPad (« conçue pour iPad »).
 
 1. Installe **Swift Playgrounds** depuis le Mac App Store.
 2. Ouvre Swift Playgrounds.
 3. Choisis **Ouvrir**, puis le dossier `MemorIA.swiftpm` (tu peux aussi double-cliquer dessus).
 4. Appuie sur **▶**.
+
+Si un écran dit que les souvenirs n'ont pas pu être lus, appuie sur **Continuer quand même**. L'app s'ouvre avec un carnet vide au lieu de se fermer. Les numéros 3114 et 112 s'affichent : sur Mac, l'appel se fait depuis un téléphone. Pour une photo, tu peux utiliser **Importer une image** si le sélecteur de photos ne s'ouvre pas.
 
 ## 5. Envoyer plus tard sur l'App Store
 

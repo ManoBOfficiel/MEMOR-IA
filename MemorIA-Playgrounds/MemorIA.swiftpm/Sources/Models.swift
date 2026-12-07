@@ -1,8 +1,6 @@
 import Foundation
-import SwiftData
 
-@Model
-final class LovedOne {
+struct LovedOne: Codable, Identifiable, Hashable {
     var uuid: UUID
     var name: String
     var relation: String
@@ -13,6 +11,8 @@ final class LovedOne {
     var updatedAt: Date
     var deletedAt: Date?
     var syncState: String
+
+    var id: UUID { uuid }
 
     init(
         id: UUID = UUID(),
@@ -39,8 +39,7 @@ final class LovedOne {
     }
 }
 
-@Model
-final class MemoryEntry {
+struct MemoryEntry: Codable, Identifiable, Hashable {
     var uuid: UUID
     var lovedOneID: UUID
     var text: String
@@ -50,6 +49,8 @@ final class MemoryEntry {
     var updatedAt: Date
     var deletedAt: Date?
     var syncState: String
+
+    var id: UUID { uuid }
 
     init(
         id: UUID = UUID(),
@@ -74,8 +75,7 @@ final class MemoryEntry {
     }
 }
 
-@Model
-final class GuestbookEntry {
+struct GuestbookEntry: Codable, Identifiable, Hashable {
     var uuid: UUID
     var lovedOneID: UUID
     var authorName: String
@@ -84,6 +84,8 @@ final class GuestbookEntry {
     var updatedAt: Date
     var deletedAt: Date?
     var syncState: String
+
+    var id: UUID { uuid }
 
     init(
         id: UUID = UUID(),
@@ -106,13 +108,14 @@ final class GuestbookEntry {
     }
 }
 
-@Model
-final class ChatTurn {
+struct ChatTurn: Codable, Identifiable, Hashable {
     var uuid: UUID
     var role: String
     var content: String
     var crisis: Bool
     var createdAt: Date
+
+    var id: UUID { uuid }
 
     init(
         id: UUID = UUID(),
@@ -129,8 +132,7 @@ final class ChatTurn {
     }
 }
 
-@Model
-final class Testimony {
+struct Testimony: Codable, Identifiable, Hashable {
     var uuid: UUID
     var category: String
     var title: String
@@ -141,6 +143,8 @@ final class Testimony {
     var photoFilename: String?
     var createdAt: Date
     var updatedAt: Date
+
+    var id: UUID { uuid }
 
     init(
         id: UUID = UUID(),

@@ -1,11 +1,10 @@
-import SwiftData
 import SwiftUI
 
 struct ChatView: View {
     @Environment(AppModel.self) private var app
+    @Environment(Journal.self) private var journal
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.modelContext) private var context
-    @Query(sort: \ChatTurn.createdAt, order: .forward) private var turns: [ChatTurn]
+    private var turns: [ChatTurn] { journal.chat.sorted { $0.createdAt < $1.createdAt } }
     @State private var draft = ""
     @State private var confirmClear = false
 
@@ -60,7 +59,7 @@ struct ChatView: View {
             MemoriaButton(title: "Envoyer", enabled: !app.chatPending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                 let text = draft
                 draft = ""
-                Task { await app.sendChat(text, context: context) }
+                Task { await app.sendChat(text, journal: journal) }
             }
         }
     }
@@ -86,7 +85,7 @@ struct ChatView: View {
 
     private func clear() {
         do {
-            try Library.clearChat(context)
+            try Library.clearChat(journal)
             app.showToast("Conversation effacée.")
         } catch {
             app.showToast("L'enregistrement n'a pas abouti.")

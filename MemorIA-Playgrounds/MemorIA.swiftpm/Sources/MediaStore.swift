@@ -10,7 +10,7 @@ enum MediaStore {
     static let maxSide: CGFloat = 1600
 
     static var folder: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let base = Journal.documentsDirectory
         let url = base.appendingPathComponent("MemoriaMedia", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
@@ -28,6 +28,14 @@ enum MediaStore {
         let url = folder.appendingPathComponent(name)
         try data.write(to: url, options: .atomic)
         return name
+    }
+
+    static func readSecurityScoped(_ url: URL) -> Data? {
+        let access = url.startAccessingSecurityScopedResource()
+        defer {
+            if access { url.stopAccessingSecurityScopedResource() }
+        }
+        return try? Data(contentsOf: url)
     }
 
     static func remove(_ filename: String?) {

@@ -19,7 +19,11 @@ final class VoiceCapture {
         }
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+            do {
+                try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+            } catch {
+                try session.setCategory(.playAndRecord, mode: .default)
+            }
             try session.setActive(true)
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4a")
             let settings: [String: Any] = [

@@ -1,58 +1,58 @@
-import SwiftData
 import SwiftUI
 
 @main
 struct MemorIAApp: App {
     @State private var appModel = AppModel()
-    private let store = MemoriaStore()
+    @State private var journal = Journal()
+    @State private var launchError: String?
+    @State private var didLoadJournal = false
 
     var body: some Scene {
         WindowGroup {
-            RootView(storeDegraded: store.degraded)
-                .modelContainer(store.container)
-                .environment(appModel)
-                .environment(\.locale, Locale(identifier: "fr_FR"))
-                .onOpenURL { url in
-                    Task { await appModel.handle(url: url) }
+            Group {
+                if let launchError {
+                    LaunchErrorView(message: launchError) {
+                        journal.discardUnreadableFile()
+                        self.launchError = nil
+                    }
+                } else {
+                    RootView(storeDegraded: journal.degraded)
+                        .environment(appModel)
+                        .environment(journal)
+                        .environment(\.locale, Locale(identifier: "fr_FR"))
                 }
+            }
+            .onAppear {
+                guard !didLoadJournal else { return }
+                didLoadJournal = true
+                if let message = journal.load() {
+                    launchError = message
+                }
+            }
+            .onOpenURL { url in
+                Task { await appModel.handle(url: url) }
+            }
         }
     }
 }
 
-enum MemoriaContainer {
-    static func make(inMemory: Bool) throws -> ModelContainer {
-        let schema = Schema([
-            LovedOne.self,
-            MemoryEntry.self,
-            GuestbookEntry.self,
-            ChatTurn.self,
-            Testimony.self
-        ])
-        let configuration = ModelConfiguration(
-            "Memoria",
-            schema: schema,
-            isStoredInMemoryOnly: inMemory,
-            cloudKitDatabase: .none
-        )
-        return try ModelContainer(schema: schema, configurations: [configuration])
-    }
-}
+struct LaunchErrorView: View {
+    let message: String
+    let continueAnyway: () -> Void
 
-final class MemoriaStore {
-    let container: ModelContainer
-    let degraded: Bool
-
-    init() {
-        if let container = try? MemoriaContainer.make(inMemory: false) {
-            self.container = container
-            degraded = false
-            return
+    var body: some View {
+        ZStack {
+            Color(red: 232 / 255, green: 210 / 255, blue: 184 / 255).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Memor'ia n'a pas pu ouvrir les souvenirs")
+                    .font(.system(size: 28, weight: .semibold, design: .serif))
+                Text(message)
+                Text("Tu peux continuer avec un carnet vide. L'ancien fichier est mis de côté dans l'app, il n'est pas détruit.")
+                Button("Continuer quand même", action: continueAnyway)
+                    .buttonStyle(.borderedProminent)
+            }
+            .padding(24)
+            .frame(maxWidth: 560, alignment: .leading)
         }
-        if let container = try? MemoriaContainer.make(inMemory: true) {
-            self.container = container
-            degraded = true
-            return
-        }
-        fatalError("Le stockage local n'a pas pu s'ouvrir.")
     }
 }

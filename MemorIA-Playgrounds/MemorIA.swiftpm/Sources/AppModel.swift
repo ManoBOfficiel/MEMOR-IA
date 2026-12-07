@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import SwiftData
 
 enum AppTab: String, CaseIterable, Identifiable {
     case home
@@ -363,28 +362,28 @@ final class AppModel {
         }
     }
 
-    func sendChat(_ raw: String, context: ModelContext) async {
+    func sendChat(_ raw: String, journal: Journal) async {
         let text = French.cleanText(raw, max: 2000)
         if text.isEmpty || chatPending || session == nil { return }
         chatPending = true
         let acute = Safety.isAcuteCrisis(text)
         do {
-            _ = try Library.addChat(role: "user", content: text, crisis: acute, context: context)
+            _ = try Library.addChat(role: "user", content: text, crisis: acute, journal: journal)
         } catch {
             chatPending = false
             showToast(LibraryError.saveFailed.errorDescription ?? "L'enregistrement n'a pas abouti.")
             return
         }
-        let history = Library.chat(context).suffix(12).map { ["role": $0.role, "content": $0.content] }
+        let history = Library.chat(journal).suffix(12).map { ["role": $0.role, "content": $0.content] }
         let result = await client.sendChat(messages: history)
         if result.ok {
             var reply = result.reply
             if Safety.mentionsDistress(text) && !reply.contains("3114") {
                 reply += "\n\n\(Safety.distressNote)"
             }
-            _ = try? Library.addChat(role: "assistant", content: reply, crisis: result.crisis || acute, context: context)
+            _ = try? Library.addChat(role: "assistant", content: reply, crisis: result.crisis || acute, journal: journal)
         } else if acute {
-            _ = try? Library.addChat(role: "assistant", content: Safety.crisisReply, crisis: true, context: context)
+            _ = try? Library.addChat(role: "assistant", content: Safety.crisisReply, crisis: true, journal: journal)
         } else if result.code == "unconfigured" {
             showToast("IA MEMORIA arrive bientôt : la clé du serveur n'est pas encore en place.")
         } else if result.code == "missing" {

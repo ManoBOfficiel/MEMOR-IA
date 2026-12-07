@@ -1,5 +1,4 @@
 import PhotosUI
-import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -40,7 +39,8 @@ struct TestimonyFlow: View {
 struct TestimonyListView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var scheme
-    @Query(sort: \Testimony.updatedAt, order: .reverse) private var testimonies: [Testimony]
+    @Environment(Journal.self) private var journal
+    private var testimonies: [Testimony] { journal.testimonies.sorted { $0.updatedAt > $1.updatedAt } }
     let onAdd: () -> Void
     let onOpen: (UUID) -> Void
 
@@ -165,12 +165,12 @@ struct TestimonyListView: View {
 struct TestimonyDetailView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var context
+    @Environment(Journal.self) private var journal
     @Environment(AppModel.self) private var app
     let testimonyID: UUID
     let onEdit: () -> Void
-    @Query private var testimonies: [Testimony]
-    @Query private var lovedOnes: [LovedOne]
+    private var testimonies: [Testimony] { journal.testimonies }
+    private var lovedOnes: [LovedOne] { journal.lovedOnes }
     @State private var player = VoicePlayer()
     @State private var confirmDelete = false
     @State private var viewer: UIImage?
@@ -276,7 +276,7 @@ struct TestimonyDetailView: View {
     private func delete() {
         do {
             player.stop()
-            try Library.deleteTestimony(testimonyID, context: context)
+            try Library.deleteTestimony(testimonyID, journal: journal)
             app.showToast("Témoignage supprimé.")
             dismiss()
         } catch {
@@ -288,9 +288,9 @@ struct TestimonyDetailView: View {
 struct TestimonyFormView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var context
+    @Environment(Journal.self) private var journal
     @Environment(AppModel.self) private var app
-    @Query(sort: \LovedOne.updatedAt, order: .reverse) private var lovedOnes: [LovedOne]
+    private var lovedOnes: [LovedOne] { journal.lovedOnes.filter { $0.deletedAt == nil }.sorted { $0.updatedAt > $1.updatedAt } }
     let testimonyID: UUID?
     let onSaved: () -> Void
 
@@ -419,6 +419,15 @@ struct TestimonyFormView: View {
                                 .stroke(MemoriaTheme.lineStrong(scheme), lineWidth: 1)
                         )
                 }
+                SafeImageButton(title: "Importer une image") { files in
+                    guard let data = files.first else { return }
+                    do {
+                        newJPEG = try MediaStore.compress(data)
+                        removePhoto = false
+                    } catch {
+                        app.showToast((error as? LocalizedError)?.errorDescription ?? "Cette photo n'a pas pu être lue. Essaie un JPEG ou un PNG.")
+                    }
+                }
             }
             if !formError.isEmpty { FormErrorText(message: formError) }
             MemoriaButton(title: testimonyID == nil ? "Enregistrer" : "Enregistrer les modifications", fills: true) {
@@ -455,7 +464,8 @@ struct TestimonyFormView: View {
         }
     }
 
-    private var previewID: UUID { testimonyID ?? UUID(uuidString: "00000000-0000-0000-0000-000000000001")! }
+    private var previewID: UUID { testimonyID ?? Self.draftPlayerID }
+    private static let draftPlayerID = UUID(uuidString: "00000000-0000-0000-0000-000000000001") ?? UUID()
 
     private var hasAudio: Bool {
         if newAudio != nil { return true }
@@ -477,7 +487,7 @@ struct TestimonyFormView: View {
     private func load() {
         guard !didLoad else { return }
         didLoad = true
-        if let testimonyID, let item = Library.testimonies(context).first(where: { $0.uuid == testimonyID }) {
+        if let testimonyID, let item = Library.testimonies(journal).first(where: { $0.uuid == testimonyID }) {
             category = item.category
             title = item.title
             text = item.text
@@ -583,7 +593,7 @@ struct TestimonyFormView: View {
                     removePhoto: removePhoto && newJPEG == nil
                 ),
                 existingID: testimonyID,
-                context: context
+                journal: journal
             )
             app.showToast(testimonyID == nil ? "Témoignage enregistré." : "Témoignage modifié.")
             player.stop()

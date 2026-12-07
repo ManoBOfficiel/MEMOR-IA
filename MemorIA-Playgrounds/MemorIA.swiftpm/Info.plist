@@ -27,9 +27,6 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Memor'ia accède à tes photos pour illustrer un proche, un souvenir ou un témoignage. Elles restent sur cet appareil.</string>
 	<key>UILaunchScreen</key>
-	<dict>
-		<key>UIColorName</key>
-		<string>LaunchBackground</string>
-	</dict>
+	<dict/>
 </dict>
 </plist>

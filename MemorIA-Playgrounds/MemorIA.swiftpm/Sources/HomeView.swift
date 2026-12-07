@@ -1,12 +1,12 @@
-import SwiftData
 import SwiftUI
 
 struct HomeView: View {
     @Environment(AppModel.self) private var app
+    @Environment(Journal.self) private var journal
     @Environment(\.colorScheme) private var scheme
-    @Query(sort: \LovedOne.updatedAt, order: .reverse) private var lovedOnes: [LovedOne]
-    @Query(sort: \GuestbookEntry.createdAt, order: .reverse) private var notes: [GuestbookEntry]
-    @Query private var memories: [MemoryEntry]
+    private var lovedOnes: [LovedOne] { journal.lovedOnes.sorted { $0.updatedAt > $1.updatedAt } }
+    private var notes: [GuestbookEntry] { journal.notes.sorted { $0.createdAt > $1.createdAt } }
+    private var memories: [MemoryEntry] { journal.memories }
     var storeDegraded: Bool
     @Binding var tab: AppTab
 

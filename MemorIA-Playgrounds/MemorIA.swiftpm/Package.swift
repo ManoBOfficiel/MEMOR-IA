@@ -34,10 +34,7 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "AppModule",
-            path: "Sources",
-            resources: [
-                .process("Assets.xcassets")
-            ]
+            path: "Sources"
         )
     ],
     swiftLanguageVersions: [.v5]
