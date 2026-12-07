@@ -1,0 +1,9 @@
+# Identifiant local pour la CLI. `supabase link` le remplace par la référence du projet.
+project_id = "memoria"
+
+# verify_jwt est désactivé ici parce que le prévol CORS du navigateur
+# n'envoie pas de jeton et serait refusé par la passerelle.
+# La fonction memoria-chat vérifie elle-même qu'un membre est connecté
+# avant d'appeler le modèle. La clé d'IA n'est jamais dans le client.
+[functions.memoria-chat]
+verify_jwt = false
