@@ -79,11 +79,12 @@ export const MEMORIA_CONFIG = {
 ```
 
 7. Ne jamais y mettre la clé `service_role`, une clé `sb_secret_…`, ni la clé du modèle d'IA. L'application refuse une clé secrète et le dit à l'écran.
-8. Redéployer le site. Le service worker est en `memoria-pwa-v5` et recharge les fichiers dès que la connexion est là.
+8. Redéployer le site. Le service worker est en `memoria-pwa-v6` et recharge les fichiers dès que la connexion est là.
 
 9. Créer ton compte dans l'application, avec l'e-mail que tu veux utiliser pour modérer.
 10. Ouvrir `supabase/seed.moderator.sql`, remplacer `REMPLACER_PAR_TON_EMAIL` par cet e-mail, puis exécuter le fichier dans le SQL Editor. Ça t'inscrit dans la table `moderators` comme administrateur. Ne mets aucune clé secrète dans ce fichier.
 11. Recharger Memor'ia. L'onglet Compte affiche **Espace modération** : signalements, contenus masqués ou retirés, bannissement.
+12. Pour les messages privés, le direct et le badge vérifié, exécuter **une fois** `supabase/migrations/20261208010000_private_live_verified.sql` dans le SQL Editor. Ne pas relancer `schema.sql` ni la migration du 7 décembre. Le fichier est répétable. Il ajoute `profiles.is_verified`, les tables `private_messages`, `live_sessions`, `live_reactions`, `live_comments`, et marque le profil `069d1fb9-8a34-4237-a14f-ae1a44d1af45` comme vérifié s'il existe déjà.
 
 Les messages du forum, les réponses, les témoignages partagés et les hommages partagés restent sans date de fin. Un signalement ne les retire pas tout seul. Toi seul, comme modérateur, peux masquer, retirer (avec une raison notée) ou rétablir. La personne peut aussi supprimer son propre message, ou fermer son compte en gardant les messages sous le nom « Membre parti » (choix proposé) ou en demandant leur effacement.
 

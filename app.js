@@ -5,13 +5,29 @@ import {
   deleteContent,
   ensureProfile,
   getSupabase,
+  isMissingSchema,
   loadBlocks,
+  loadAdminFlag,
+  loadAllPrivateMessages,
   loadForum,
   loadGuestbookEntries,
+  loadLiveComments,
+  loadLiveReactionSummary,
+  loadLiveSessions,
+  loadMyPrivateMessages,
+  loadPrivateThread,
   loadRemovedContent,
   loadTestimonies,
   deleteMyAccount,
   publishGuestbook,
+  createLiveSession,
+  replyPrivateMessage,
+  sendHeart,
+  sendLiveComment,
+  sendPrivateProposal,
+  toggleLike,
+  updateLiveStatus,
+  markPrivateRead,
   publishTestimony,
   setTestimonyThanksRemote,
   testimonyAudioUrl,
@@ -60,6 +76,7 @@ const ICONS = {
   heart: '<path d="M12 19s-6.5-4.1-6.5-7.6C5.5 8.6 7.1 7.2 8.8 7.2c1.1 0 2 .5 3.2 1.8 1.2-1.3 2.1-1.8 3.2-1.8 1.7 0 3.3 1.4 3.3 4.2C18.5 14.9 12 19 12 19z"/>',
   chat: '<path d="M6 16.5 4 20l4.2-1.6A8 8 0 1 0 6 16.5z"/>',
   forum: '<path d="M5 7h14v8H8l-3 3z"/><path d="M8 11h8M8 14h5"/>',
+  live: '<circle cx="12" cy="12" r="2.2"/><path d="M8.2 8.2a5.4 5.4 0 0 0 0 7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6"/>',
   user: '<circle cx="12" cy="8" r="3"/><path d="M5.5 19c1.2-2.6 3.4-4 6.5-4s5.3 1.4 6.5 4"/>',
   quote: '<path d="M7 4.5h10v15l-5-3-5 3z"/>',
   back: '<path d="M14.5 5 7.5 12l7 7"/>'
@@ -77,6 +94,12 @@ const state = {
   chatPending: false,
   testimonyFilter: "all",
   testimonyRemote: "",
+  liveRemote: "",
+  privateRemote: "",
+  isAdmin: false,
+  liveId: null,
+  privateFocus: null,
+  liveTimer: 0,
   lightboxId: "",
   lightboxAlt: "",
   focusId: "",
@@ -87,6 +110,12 @@ let library = { lovedOnes: [], memories: [], guestbook: [], chat: [], testimonie
 let communityTestimonies = [];
 let sharedGuestbook = [];
 let removedItems = [];
+let liveSessions = [];
+let liveComments = [];
+let liveSummary = { hearts: 0, likes: 0, liked: false };
+let privateMessages = [];
+let teamInbox = [];
+let liveChannel = null;
 let sessionUser = null;
 let profile = null;
 let supabase = null;
@@ -272,9 +301,54 @@ function isMod() {
   return profile?.role === "moderator";
 }
 
+function authorRecord(row) {
+  return Array.isArray(row?.author) ? row.author[0] : row?.author;
+}
+
 function authorOf(row) {
-  const author = Array.isArray(row?.author) ? row.author[0] : row?.author;
-  return author?.display_name || "Membre";
+  return authorRecord(row)?.display_name || "Membre";
+}
+
+function verifiedMark() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-label", "Profil vérifié");
+  svg.setAttribute("role", "img");
+  svg.classList.add("verified");
+  svg.innerHTML = '<circle cx="8" cy="8" r="8" fill="#2f6fdb"/><path d="M4.4 8.2 6.7 10.5 11.6 5.6" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>';
+  return svg;
+}
+
+function authorNode(row) {
+  const author = authorRecord(row);
+  return h("span", { class: "name-line" }, [
+    h("strong", { text: author?.display_name || "Membre" }),
+    author?.is_verified ? verifiedMark() : null
+  ]);
+}
+
+function isAdmin() {
+  return Boolean(state.isAdmin);
+}
+
+function currentLive() {
+  return liveSessions.find((item) => item.id === state.liveId) || null;
+}
+
+function youtubeIdFrom(input) {
+  const value = String(input || "").trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(value)) return value;
+  try {
+    const url = new URL(value);
+    if (url.hostname.includes("youtu.be")) return url.pathname.replace(/\//g, "").slice(0, 11);
+    const watch = url.searchParams.get("v");
+    if (watch && /^[A-Za-z0-9_-]{11}$/.test(watch)) return watch;
+    const match = url.pathname.match(/\/(?:live|embed|shorts)\/([A-Za-z0-9_-]{11})/);
+    if (match) return match[1];
+  } catch {
+    return "";
+  }
+  return "";
 }
 
 function hiddenAuthors() {
@@ -292,6 +366,9 @@ function screenMeta() {
     case "testimony-form": return { title: state.editId ? "Modifier le témoignage" : "Nouveau témoignage", eyebrow: "Témoignages", back: "testimonies", tab: "testimonies" };
     case "chat": return { title: "IA MEMORIA", eyebrow: "Présence douce", back: null, tab: "chat" };
     case "forum": return { title: "Forum", eyebrow: "Communauté", back: null, tab: "forum" };
+    case "private-mail": return { title: "Mes messages privés", eyebrow: "Confidentiel", back: "forum", tab: "forum" };
+    case "live": return { title: "En direct", eyebrow: "Manuel Balverde", back: null, tab: "live" };
+    case "live-room": return { title: currentLive()?.title || "En direct", eyebrow: "Manuel Balverde", back: "live", tab: "live" };
     case "moderation": return { title: "Modération", eyebrow: "Réservé", back: "account", tab: "account" };
     case "account": return { title: "Compte", eyebrow: "Memor'ia", back: null, tab: "account" };
     default: return { title: "Accueil", eyebrow: "Memor'ia", back: null, tab: "home" };
@@ -326,6 +403,7 @@ function renderTabs() {
     ["testimonies", "quote", "Témoignages"],
     ["chat", "chat", "IA"],
     ["forum", "forum", "Forum"],
+    ["live", "live", "Direct"],
     ["account", "user", "Compte"]
   ];
   nav.replaceChildren(...tabs.map(([id, glyph, label]) => h("button", { type: "button", class: "tab", dataset: { screen: id } }, [
@@ -448,6 +526,9 @@ function renderScreen() {
     case "testimony-form": return renderTestimonyForm();
     case "chat": return renderChat();
     case "forum": return renderForum();
+    case "private-mail": return renderPrivateMail();
+    case "live": return renderLive();
+    case "live-room": return renderLiveRoom();
     case "moderation": return renderModeration();
     case "account": return renderAccount();
     default: return renderHome();
@@ -798,6 +879,7 @@ function closedCard(kind) {
   }
   const copy = {
     forum: ["Le forum partagé arrive bientôt", "Les comptes et les messages entre membres seront ouverts quand le serveur sera connecté. En attendant, le livre d'or de chaque proche reste sur cet appareil."],
+    live: ["Le direct arrive bientôt", "Les directs de Manuel Balverde s'ouvriront ici quand le serveur sera connecté."],
     account: ["Les comptes arrivent bientôt", "La création de compte sera ajoutée avec le serveur en ligne. Tes proches, tes souvenirs et le livre d'or restent enregistrés sur cet appareil."],
     chat: ["IA MEMORIA arrive bientôt", "Cette présence douce sera là quand le serveur sera connecté. Tes souvenirs, eux, sont déjà sur cet appareil."]
   }[kind];
@@ -1008,7 +1090,11 @@ function communityTestimonyCard(item) {
       h("span", { class: "badge", text: categoryLabel(item.category) }),
       badge(item.moderation_status)
     ]),
-    h("p", { class: "meta", text: [authorOf(item), item.experience_date ? formatDay(item.experience_date) : "", item.loved_one_label ? `En lien avec ${item.loved_one_label}` : ""].filter(Boolean).join(" · ") }),
+    h("div", { class: "post-head" }, [
+      authorNode(item),
+      item.experience_date ? h("span", { class: "meta", text: formatDay(item.experience_date) }) : null,
+      item.loved_one_label ? h("span", { class: "meta", text: `En lien avec ${item.loved_one_label}` }) : null
+    ]),
     h("p", { class: "post-body", text: item.body }),
     audio ? h("audio", { controls: true, src: audio, preload: "none" }) : null,
     h("div", { class: "row-actions" }, actions)
@@ -1443,7 +1529,7 @@ function sharedGuestCard(entry) {
   const mine = sessionUser && entry.author_id === sessionUser.id;
   return h("article", { class: "card stack" }, [
     h("div", { class: "note-head" }, [
-      h("strong", { text: entry.signer_name || authorOf(entry) }),
+      entry.signer_name ? h("strong", { text: entry.signer_name }) : authorNode(entry),
       h("span", { class: "meta", text: formatStamp(entry.created_at) }),
       h("span", { class: "badge", text: "Partagé" })
     ]),
@@ -1471,6 +1557,11 @@ function renderModeration() {
       ])
     ]),
     reportsView ? moderationReports() : moderationRemoved(),
+    isAdmin() ? h("section", { class: "stack" }, [
+      h("h2", { text: "Propositions confidentielles" }),
+      h("p", { class: "meta", text: "Ces messages ne sont pas dans le forum. Seule l'équipe les lit." }),
+      adminInbox()
+    ]) : null,
     h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "retry-remote" }, text: "Actualiser" })
   ]);
 }
@@ -1509,7 +1600,7 @@ function moderationRemoved() {
 }
 
 function labelKind(kind) {
-  return { post: "Message", reply: "Réponse", testimony: "Témoignage", guestbook: "Livre d'or", user: "Membre" }[kind] || "Contenu";
+  return { post: "Message", reply: "Réponse", testimony: "Témoignage", guestbook: "Livre d'or", user: "Membre", live_comment: "Commentaire du direct", private_message: "Message privé" }[kind] || "Contenu";
 }
 
 function accountDeletionCard() {
@@ -1529,6 +1620,233 @@ function accountDeletionCard() {
   ]);
 }
 
+const PROPOSAL_CATEGORIES = ["Idée", "Question", "Soutien", "Autre"];
+
+function renderPrivateMail() {
+  if (state.configStatus !== "ok") return stack([closedCard("forum")]);
+  if (state.privateRemote === "schema") {
+    return stack([h("article", { class: "card stack empty" }, [
+      mark(),
+      h("h2", { text: "Les messages privés arrivent bientôt" }),
+      h("p", { text: "Tu pourras écrire à l'équipe dès que la mise à jour du serveur sera appliquée." })
+    ])]);
+  }
+  if (!sessionUser) return stack([loginPrompt("forum")]);
+  const visible = privateMessages.filter((item) => {
+    if (isAdmin() || item.sender_id === sessionUser.id) return true;
+    return item.recipient_id === sessionUser.id && item.moderation_status === "visible";
+  });
+  const roots = visible.filter((item) => !item.parent_id);
+  return stack([
+    h("article", { class: "card" }, [
+      h("p", { text: "Ces messages ne sont pas dans le forum. Seule l'équipe MEMOR'IA et toi pouvez les lire. Ils sont conservés sans date de fin." })
+    ]),
+    proposalForm(),
+    roots.length ? roots.map((item) => privateThread(item, visible)) : h("article", { class: "card" }, [h("p", { text: "Tu n'as pas encore écrit à l'équipe." })])
+  ]);
+}
+
+function proposalForm() {
+  if (!termsOk() || state.suspended) return null;
+  return h("form", { id: "proposal-form", class: "card stack", dataset: { action: "send-proposal" } }, [
+    h("h2", { text: "Proposition confidentielle" }),
+    h("p", { class: "meta", text: "Une idée, une question, un mot pour Mano. Les autres membres ne le voient pas." }),
+    field("Sujet", h("input", { name: "subject", type: "text", required: "required", maxlength: "140" })),
+    h("div", { class: "chips" }, PROPOSAL_CATEGORIES.map((item) => h("button", {
+      type: "button",
+      class: "chip",
+      dataset: { action: "proposal-category", value: item },
+      text: item
+    }))),
+    h("input", { type: "hidden", id: "proposal-category", name: "category", value: "" }),
+    field("Message", h("textarea", { id: "proposal-body", name: "body", rows: "5", required: "required", maxlength: "4000" })),
+    h("button", { type: "button", class: "btn btn-secondary mic-button", dataset: { action: "dictate", target: "proposal-body" }, text: "Dicter" }),
+    h("p", { class: "form-error", role: "alert" }),
+    h("button", { type: "submit", class: "btn btn-primary", text: "Envoyer à l'équipe" })
+  ]);
+}
+
+function privateThread(root, all) {
+  const replies = all.filter((item) => item.parent_id === root.id);
+  return h("article", { class: "card stack", id: `pm-${root.id}` }, [
+    h("div", { class: "post-head" }, [
+      authorNode({ author: root.sender }),
+      h("span", { class: "meta", text: formatStamp(root.created_at) }),
+      root.category ? h("span", { class: "badge", text: root.category }) : null,
+      !root.read_at && root.sender_id !== sessionUser.id ? h("span", { class: "badge", text: "Non lu" }) : null
+    ]),
+    root.subject ? h("h3", { text: root.subject }) : null,
+    h("p", { class: "post-body", text: root.body }),
+    replies.map((reply) => h("div", { class: "reply stack" }, [
+      h("div", { class: "post-head" }, [
+        authorNode({ author: reply.sender }),
+        h("span", { class: "meta", text: formatStamp(reply.created_at) }),
+        badge(reply.moderation_status)
+      ]),
+      h("p", { class: "post-body", text: reply.body }),
+      privateActions(reply)
+    ])),
+    privateActions(root),
+    isAdmin() ? h("form", { class: "stack", dataset: { action: "reply-private", id: root.id, recipient: root.sender_id } }, [
+      field("Réponse privée", h("textarea", { name: "body", rows: "3", required: "required", maxlength: "4000" })),
+      h("button", { type: "submit", class: "btn btn-primary", text: "Répondre en privé" })
+    ]) : null
+  ]);
+}
+
+function privateActions(item) {
+  const mine = sessionUser && item.sender_id === sessionUser.id;
+  return h("div", { class: "row-actions" }, [
+    mine && item.moderation_status !== "removed" ? h("button", { type: "button", class: "btn btn-danger", dataset: { action: "delete-content", kind: "private_message", id: item.id }, text: "Supprimer" }) : null,
+    isAdmin() && item.moderation_status !== "hidden" ? h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "moderate", kind: "private_message", id: item.id, status: "hidden" }, text: "Masquer" }) : null,
+    isAdmin() && item.moderation_status !== "removed" ? h("button", { type: "button", class: "btn btn-danger", dataset: { action: "moderate", kind: "private_message", id: item.id, status: "removed" }, text: "Retirer" }) : null,
+    isAdmin() && item.moderation_status !== "visible" ? h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "moderate", kind: "private_message", id: item.id, status: "visible" }, text: "Rétablir" }) : null
+  ]);
+}
+
+function adminInbox() {
+  const open = teamInbox.filter((item) => item.moderation_status !== "removed");
+  if (!open.length) return h("article", { class: "card" }, [h("p", { text: "Aucune proposition confidentielle." })]);
+  return h("div", { class: "stack" }, open.map((item) => h("article", { class: "card stack" }, [
+    h("div", { class: "post-head" }, [
+      authorNode({ author: item.sender }),
+      h("span", { class: "meta", text: formatStamp(item.created_at) }),
+      !item.read_at ? h("span", { class: "badge", text: "Non lu" }) : null
+    ]),
+    item.subject ? h("h3", { text: item.subject }) : null,
+    item.category ? h("p", { class: "meta", text: item.category }) : null,
+    h("p", { class: "post-body", text: item.body }),
+    h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "open-private", id: item.id }, text: "Lire et répondre" })
+  ])));
+}
+
+function renderLive() {
+  if (state.configStatus !== "ok") return stack([closedCard("live")]);
+  if (state.liveRemote === "offline") return stack([serverProblemCard()]);
+  if (state.liveRemote === "schema") {
+    return stack([h("article", { class: "card stack empty" }, [
+      mark(),
+      h("h2", { text: "Le direct arrive bientôt" }),
+      h("p", { text: "L'espace En direct s'ouvrira quand la mise à jour du serveur sera appliquée." })
+    ])]);
+  }
+  const ordered = [...liveSessions].sort((a, b) => statusRank(a.status) - statusRank(b.status) || String(b.created_at).localeCompare(String(a.created_at)));
+  return stack([
+    h("article", { class: "card stack" }, [
+      h("p", { text: "Les directs de Manuel Balverde. Un cœur, un like, un mot : ils restent avec le replay." })
+    ]),
+    isAdmin() ? liveCreateForm() : null,
+    ordered.length ? ordered.map(liveCard) : h("article", { class: "card" }, [h("p", { text: "Aucun direct pour le moment." })])
+  ]);
+}
+
+function statusRank(status) {
+  return status === "live" ? 0 : status === "scheduled" ? 1 : 2;
+}
+
+function statusLabel(status) {
+  return status === "live" ? "En direct" : status === "scheduled" ? "Annoncé" : "Terminé";
+}
+
+function liveCard(item) {
+  return h("article", { class: "card stack" }, [
+    h("div", { class: "post-head" }, [
+      h("h2", { text: item.title }),
+      h("span", { class: "badge", text: statusLabel(item.status) })
+    ]),
+    h("button", { type: "button", class: "btn btn-primary", dataset: { action: "open-live", id: item.id }, text: item.status === "ended" ? "Voir le replay" : "Regarder" })
+  ]);
+}
+
+function liveCreateForm() {
+  return h("form", { class: "card stack", dataset: { action: "create-live" } }, [
+    h("h2", { text: "Ouvrir un direct" }),
+    h("p", { class: "meta", text: "Colle le lien ou l'identifiant YouTube du direct de la chaîne Manuel Balverde." }),
+    field("Titre", h("input", { name: "title", type: "text", required: "required", maxlength: "140" })),
+    field("Lien YouTube", h("input", { name: "youtube", type: "text", required: "required", placeholder: "https://youtube.com/live/… ou identifiant" })),
+    field("Statut", h("select", { name: "status" }, [
+      h("option", { value: "scheduled", text: "Annoncé", selected: true }),
+      h("option", { value: "live", text: "En direct" }),
+      h("option", { value: "ended", text: "Terminé" })
+    ])),
+    h("p", { class: "form-error", role: "alert" }),
+    h("button", { type: "submit", class: "btn btn-primary", text: "Publier le direct" })
+  ]);
+}
+
+function renderLiveRoom() {
+  const item = currentLive();
+  if (!item) return stack([h("article", { class: "card" }, [h("p", { text: "Ce direct n'est plus affiché." })])]);
+  const comments = liveComments.filter((comment) => comment.moderation_status === "visible" || comment.author_id === sessionUser?.id || isMod());
+  return stack([
+    h("article", { class: "card stack" }, [
+      h("div", { class: "post-head" }, [
+        h("h2", { text: item.title }),
+        h("span", { class: "badge", text: statusLabel(item.status) })
+      ]),
+      h("div", { class: "player" }, [
+        h("iframe", {
+          src: `https://www.youtube-nocookie.com/embed/${item.youtube_id}?rel=0`,
+          title: item.title,
+          allow: "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture",
+          allowfullscreen: "true",
+          loading: "lazy"
+        })
+      ]),
+      isAdmin() ? h("div", { class: "row-actions" }, ["scheduled", "live", "ended"].map((status) => h("button", {
+        type: "button",
+        class: item.status === status ? "btn btn-primary" : "btn btn-secondary",
+        dataset: { action: "live-status", id: item.id, status },
+        text: statusLabel(status)
+      }))) : null
+    ]),
+    h("article", { class: "card stack" }, [
+      h("div", { class: "row-actions" }, [
+        h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "send-heart", id: item.id }, text: `Cœur · ${liveSummary.hearts}` }),
+        sessionUser ? h("button", {
+          type: "button",
+          class: liveSummary.liked ? "btn btn-primary" : "btn btn-secondary",
+          "aria-pressed": liveSummary.liked ? "true" : "false",
+          dataset: { action: "toggle-like", id: item.id },
+          text: `J'aime · ${liveSummary.likes}`
+        }) : h("span", { class: "meta", text: `${liveSummary.likes} j'aime` }),
+        !sessionUser ? h("button", { type: "button", class: "btn btn-ghost", dataset: { action: "go", screen: "account" }, text: "Se connecter pour participer" }) : null
+      ]),
+      h("div", { id: "heart-layer", "aria-hidden": "true" })
+    ]),
+    sessionUser && termsOk() && !state.suspended ? h("form", { class: "card stack", dataset: { action: "send-live-comment", id: item.id } }, [
+      field("Un mot", h("textarea", { name: "body", rows: "3", required: "required", maxlength: "1000" })),
+      h("p", { class: "form-error", role: "alert" }),
+      h("button", { type: "submit", class: "btn btn-primary", text: "Commenter" })
+    ]) : null,
+    h("div", { class: "stack" }, comments.map((comment) => h("article", { class: "card stack", id: `live-comment-${comment.id}` }, [
+      h("div", { class: "post-head" }, [
+        authorNode(comment),
+        h("span", { class: "meta", text: formatStamp(comment.created_at) }),
+        badge(comment.moderation_status)
+      ]),
+      h("p", { class: "post-body", text: comment.body }),
+      h("div", { class: "row-actions" }, [
+        sessionUser && comment.author_id !== sessionUser.id ? h("button", { type: "button", class: "btn btn-ghost", dataset: { action: "report", kind: "live_comment", id: comment.id }, text: "Signaler" }) : null,
+        sessionUser && comment.author_id !== sessionUser.id ? h("button", { type: "button", class: "btn btn-ghost", dataset: { action: "block", id: comment.author_id }, text: "Bloquer" }) : null,
+        sessionUser && comment.author_id === sessionUser.id ? h("button", { type: "button", class: "btn btn-danger", dataset: { action: "delete-content", kind: "live_comment", id: comment.id }, text: "Supprimer" }) : null,
+        isMod() ? h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "moderate", kind: "live_comment", id: comment.id, status: "hidden" }, text: "Masquer" }) : null,
+        isMod() ? h("button", { type: "button", class: "btn btn-danger", dataset: { action: "moderate", kind: "live_comment", id: comment.id, status: "removed" }, text: "Retirer" }) : null,
+        isMod() && comment.moderation_status !== "visible" ? h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "moderate", kind: "live_comment", id: comment.id, status: "visible" }, text: "Rétablir" }) : null
+      ])
+    ])))
+  ]);
+}
+
+function floatHeart() {
+  const layer = document.getElementById("heart-layer");
+  if (!layer) return;
+  const heart = h("span", { class: "float-heart", text: "♥" });
+  heart.style.left = `${20 + Math.random() * 60}%`;
+  layer.append(heart);
+  window.setTimeout(() => heart.remove(), 1200);
+}
+
 function renderForum() {
   if (state.configStatus !== "ok") return stack([closedCard("forum")]);
   if (!supabase) return stack([serverProblemCard()]);
@@ -1537,6 +1855,11 @@ function renderForum() {
     h("article", { class: "card stack" }, [
       h("p", { text: "Échange avec des personnes du monde entier autour de la mémoire." }),
       h("p", { class: "meta", text: "Les messages restent sans limite de durée. Seule la personne qui écrit, ou un modérateur, peut les retirer. Les mots interdits sont refusés avant publication." })
+    ]),
+    h("article", { class: "card stack" }, [
+      h("h2", { text: "Proposition confidentielle" }),
+      h("p", { text: "Écris à l'équipe MEMOR'IA sans que le forum le voie. Tes messages et les réponses restent dans Mes messages privés." }),
+      h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "go", screen: "private-mail" }, text: sessionUser ? "Mes messages privés" : "Écrire à l'équipe" })
     ]),
     !sessionUser ? loginPrompt("forum") : null,
     sessionUser && state.remoteError ? serverProblemCard() : null,
@@ -1575,7 +1898,7 @@ function postCard(post) {
   const replies = (post.replies || []).filter(visibleReply);
   return h("article", { class: "card stack post", id: `post-${post.id}` }, [
     h("div", { class: "post-head" }, [
-      h("strong", { text: authorOf(post) }),
+      authorNode(post),
       h("span", { class: "meta", text: formatStamp(post.created_at) }),
       badge(post.moderation_status)
     ]),
@@ -1583,7 +1906,7 @@ function postCard(post) {
     postActions(post, "post"),
     replies.length ? h("div", { class: "replies" }, replies.map((reply) => h("div", { class: "reply stack" }, [
       h("div", { class: "post-head" }, [
-        h("strong", { text: authorOf(reply) }),
+        authorNode(reply),
         h("span", { class: "meta", text: formatStamp(reply.created_at) }),
         badge(reply.moderation_status)
       ]),
@@ -1721,6 +2044,10 @@ function authCard() {
 function profileCard() {
   return h("article", { class: "card stack" }, [
     h("h2", { text: "Ton compte" }),
+    h("p", { class: "name-line" }, [
+      h("strong", { text: profile?.display_name || "Membre" }),
+      profile?.is_verified ? verifiedMark() : null
+    ]),
     h("p", { text: sessionUser.email || "" }),
     h("form", { id: "profile-form", class: "stack", dataset: { action: "save-profile" } }, [
       field("Nom affiché", h("input", {
@@ -1754,7 +2081,7 @@ function blockedCard() {
     h("h2", { text: "Personnes bloquées" }),
     blocks.length
       ? blocks.map((row) => h("div", { class: "row-actions" }, [
-        h("span", { text: blockedName(row) }),
+        authorNode({ author: Array.isArray(row.blocked) ? row.blocked[0] : row.blocked }),
         h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "unblock", id: row.blocked_id }, text: "Débloquer" })
       ]))
       : h("p", { class: "meta", text: "Tu n'as bloqué personne." })
@@ -1769,7 +2096,7 @@ function moderationCard() {
     ? suspensions.map((row) => {
       const person = Array.isArray(row.person) ? row.person[0] : row.person;
       return h("div", { class: "row-actions" }, [
-        h("span", { text: person?.display_name || "Membre" }),
+        authorNode({ author: person }),
         h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "unsuspend", id: row.user_id }, text: "Lever la suspension" })
       ]);
     })
@@ -1810,6 +2137,8 @@ async function show(screen, extra = {}) {
     state.guestEditId = null;
   }
   state.screen = screen;
+  if (extra.liveId) state.liveId = extra.liveId;
+  if (screen !== "live-room") stopLiveChannel();
   if (Object.prototype.hasOwnProperty.call(extra, "personId")) state.personId = extra.personId;
   if (Object.prototype.hasOwnProperty.call(extra, "editId")) state.editId = extra.editId;
   else if (!["person-form", "memory-form", "testimony-form"].includes(screen)) state.editId = null;
@@ -1817,7 +2146,10 @@ async function show(screen, extra = {}) {
   if (screen === "person-form") preparePersonDraft();
   if (screen === "memory-form") prepareMemoryDraft();
   if (screen === "testimony-form") prepareTestimonyDraft();
+  if (screen === "live-room" && state.liveId) await refreshLiveRoom(false);
+  if (screen === "private-mail") await refreshPrivate(false);
   await render({ scroll: true });
+  if (screen === "live-room" && state.liveId) watchLive(state.liveId);
 }
 
 async function guardLeave() {
@@ -1994,6 +2326,7 @@ async function refreshRemote() {
   if (!supabase || !sessionUser) return;
   try {
     profile = await ensureProfile(supabase, sessionUser);
+    state.isAdmin = await loadAdminFlag(supabase, sessionUser.id);
     state.suspended = Boolean(await loadOwnSuspension(supabase, sessionUser.id));
     blocks = await loadBlocks(supabase, sessionUser.id);
     if (profile?.role === "moderator") {
@@ -2016,6 +2349,7 @@ async function refreshRemote() {
   } catch {
     state.remoteError = "offline";
   }
+  await refreshPrivate(false);
   await refreshPublic();
 }
 
@@ -2039,6 +2373,90 @@ async function refreshPublic() {
   } catch {
     sharedGuestbook = [];
   }
+  try {
+    liveSessions = await loadLiveSessions(supabase);
+    state.liveRemote = "";
+  } catch (error) {
+    liveSessions = [];
+    state.liveRemote = isMissingSchema(error) ? "schema" : "offline";
+  }
+  if (state.screen === "live-room" && state.liveId) await refreshLiveRoom(false);
+}
+
+async function refreshPrivate(paint) {
+  if (!supabase || !sessionUser) {
+    privateMessages = [];
+    teamInbox = [];
+    return;
+  }
+  try {
+    privateMessages = state.isAdmin
+      ? await loadAllPrivateMessages(supabase)
+      : await loadMyPrivateMessages(supabase, sessionUser.id);
+    teamInbox = state.isAdmin
+      ? privateMessages.filter((item) => item.kind === "proposal" && !item.parent_id).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+      : [];
+    state.privateRemote = "";
+    if (state.screen === "private-mail") {
+      const unread = privateMessages.filter((item) => item.recipient_id === sessionUser.id && !item.read_at);
+      for (const item of unread) {
+        try { await markPrivateRead(supabase, item.id); } catch { /* la lecture reste possible */ }
+      }
+    }
+  } catch (error) {
+    privateMessages = [];
+    teamInbox = [];
+    state.privateRemote = isMissingSchema(error) ? "schema" : "offline";
+  }
+  if (paint && (state.screen === "private-mail" || state.screen === "moderation")) await render({ scroll: false });
+}
+
+function stopLiveChannel() {
+  if (liveChannel && supabase) supabase.removeChannel(liveChannel);
+  liveChannel = null;
+}
+
+function watchLive(liveId) {
+  stopLiveChannel();
+  if (!supabase || !liveId) return;
+  liveChannel = supabase.channel(`live-${liveId}`)
+    .on("postgres_changes", { event: "*", schema: "public", table: "live_reactions", filter: `live_id=eq.${liveId}` }, () => scheduleLiveRefresh())
+    .on("postgres_changes", { event: "*", schema: "public", table: "live_comments", filter: `live_id=eq.${liveId}` }, () => scheduleLiveRefresh())
+    .subscribe();
+}
+
+function scheduleLiveRefresh() {
+  window.clearTimeout(state.liveTimer);
+  state.liveTimer = window.setTimeout(() => { void refreshLiveRoom(true); }, 280);
+}
+
+async function refreshLiveRoom(paint) {
+  const id = state.liveId;
+  if (!supabase || !id) return;
+  const draft = document.querySelector("[data-action='send-live-comment'] textarea")?.value || "";
+  const focused = Boolean(document.activeElement?.closest?.("[data-action='send-live-comment']"));
+  const previousHearts = liveSummary.hearts;
+  try {
+    const [comments, summary] = await Promise.all([
+      loadLiveComments(supabase, id),
+      loadLiveReactionSummary(supabase, id, sessionUser?.id || null)
+    ]);
+    if (state.liveId !== id) return;
+    liveComments = comments;
+    liveSummary = summary;
+  } catch (error) {
+    if (isMissingSchema(error)) state.liveRemote = "schema";
+    return;
+  }
+  if (paint && state.screen === "live-room") {
+    await render({ scroll: false });
+    const area = document.querySelector("[data-action='send-live-comment'] textarea");
+    if (area && draft) {
+      area.value = draft;
+      if (focused) area.focus();
+    }
+    if (liveSummary.hearts > previousHearts) floatHeart();
+  }
 }
 
 async function bootRemote() {
@@ -2058,7 +2476,7 @@ async function bootRemote() {
       forumPosts = [];
       communityTestimonies = [];
       await refreshRemote();
-      if (["account", "forum", "chat", "testimonies", "moderation"].includes(state.screen)) await render();
+      if (["account", "forum", "chat", "testimonies", "moderation", "live", "live-room", "private-mail"].includes(state.screen)) await render();
     });
     await refreshPublic();
     if (sessionUser) await refreshRemote();
@@ -2086,6 +2504,66 @@ async function savePost(form) {
     await refreshRemote();
     toast("Message publié.");
     await render();
+  } catch (error) {
+    setFormError(form, mapWriteError(error));
+  }
+}
+
+async function sendProposal(form) {
+  if (rejectBlocked(form, "subject") || rejectBlocked(form, "body")) return;
+  try {
+    await sendPrivateProposal(supabase, sessionUser.id, {
+      subject: form.subject.value.trim(),
+      category: form.category.value.trim(),
+      body: form.body.value.trim()
+    });
+    await refreshPrivate(false);
+    toast("Message envoyé à l'équipe. Il reste privé.");
+    await render();
+  } catch (error) {
+    setFormError(form, mapWriteError(error));
+  }
+}
+
+async function sendPrivateReply(form) {
+  if (rejectBlocked(form, "body")) return;
+  try {
+    await replyPrivateMessage(supabase, sessionUser.id, form.dataset.id, form.dataset.recipient, form.body.value.trim());
+    await refreshPrivate(false);
+    toast("Réponse privée envoyée.");
+    state.scrollTo = `pm-${form.dataset.id}`;
+    await render({ scroll: false });
+  } catch (error) {
+    setFormError(form, mapWriteError(error));
+  }
+}
+
+async function submitLive(form) {
+  const youtubeId = youtubeIdFrom(form.youtube.value);
+  if (!youtubeId) {
+    setFormError(form, "Le lien YouTube n'est pas reconnu. Colle l'adresse du direct ou son identifiant.");
+    return;
+  }
+  if (rejectBlocked(form, "title")) return;
+  try {
+    const created = await createLiveSession(supabase, sessionUser.id, {
+      title: form.title.value.trim(),
+      youtubeId,
+      status: form.status.value
+    });
+    await refreshPublic();
+    toast("Direct publié.");
+    await show("live-room", { liveId: created.id });
+  } catch (error) {
+    setFormError(form, mapWriteError(error));
+  }
+}
+
+async function submitLiveComment(form) {
+  if (rejectBlocked(form, "body")) return;
+  try {
+    await sendLiveComment(supabase, sessionUser.id, form.dataset.id, form.body.value.trim());
+    await refreshLiveRoom(true);
   } catch (error) {
     setFormError(form, mapWriteError(error));
   }
@@ -2572,6 +3050,61 @@ async function handleAction(action, button) {
   busy = true;
   try {
   if (action === "go") return navigate(button.dataset.screen);
+  if (action === "open-live") return navigate("live-room", { liveId: button.dataset.id });
+  if (action === "proposal-category") {
+    const input = document.getElementById("proposal-category");
+    if (input) input.value = button.dataset.value || "";
+    document.querySelectorAll("[data-action='proposal-category']").forEach((chip) => {
+      chip.setAttribute("aria-pressed", chip.dataset.value === button.dataset.value ? "true" : "false");
+    });
+    return;
+  }
+  if (action === "open-private") {
+    try {
+      await markPrivateRead(supabase, button.dataset.id);
+    } catch { /* le fil s'ouvre quand même */ }
+    state.scrollTo = `pm-${button.dataset.id}`;
+    return navigate("private-mail");
+  }
+  if (action === "send-heart") {
+    if (!sessionUser) return navigate("account");
+    if (!termsOk() || state.suspended) {
+      toast("Accepte les règles du forum pour participer.");
+      return;
+    }
+    floatHeart();
+    try {
+      await sendHeart(supabase, sessionUser.id, button.dataset.id);
+      await refreshLiveRoom(true);
+    } catch (error) {
+      toast(mapWriteError(error));
+    }
+    return;
+  }
+  if (action === "toggle-like") {
+    if (!sessionUser) return navigate("account");
+    if (!termsOk() || state.suspended) {
+      toast("Accepte les règles du forum pour participer.");
+      return;
+    }
+    try {
+      await toggleLike(supabase, sessionUser.id, button.dataset.id, liveSummary.liked);
+      await refreshLiveRoom(true);
+    } catch (error) {
+      toast(mapWriteError(error));
+    }
+    return;
+  }
+  if (action === "live-status") {
+    try {
+      await updateLiveStatus(supabase, button.dataset.id, button.dataset.status);
+      await refreshPublic();
+      await render();
+    } catch (error) {
+      toast(mapWriteError(error));
+    }
+    return;
+  }
   if (action === "add-person") return navigate("person-form", { editId: null });
   if (action === "open-person") return navigate("person", { personId: button.dataset.id, editId: null });
   if (action === "edit-person") return navigate("person-form", { personId: button.dataset.id, editId: button.dataset.id });
@@ -2873,6 +3406,10 @@ async function handleSubmit(form) {
   if (action === "save-guest") return saveGuest(form);
   if (action === "save-post") return savePost(form);
   if (action === "save-reply") return saveReply(form);
+  if (action === "send-proposal") return sendProposal(form);
+  if (action === "reply-private") return sendPrivateReply(form);
+  if (action === "create-live") return submitLive(form);
+  if (action === "send-live-comment") return submitLiveComment(form);
   if (action === "send-chat") return sendChat(form);
   if (action === "sign-in") return onSignIn(form);
   if (action === "sign-up") return onSignUp(form);
