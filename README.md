@@ -79,12 +79,19 @@ export const MEMORIA_CONFIG = {
 ```
 
 7. Ne jamais y mettre la clé `service_role`, une clé `sb_secret_…`, ni la clé du modèle d'IA. L'application refuse une clé secrète et le dit à l'écran.
-8. Redéployer le site. Le service worker est en `memoria-pwa-v7` et recharge les fichiers dès que la connexion est là.
+8. Redéployer le site. Le service worker est en `memoria-pwa-v8` et recharge les fichiers dès que la connexion est là.
 
 9. Créer ton compte dans l'application, avec l'e-mail que tu veux utiliser pour modérer.
 10. Ouvrir `supabase/seed.moderator.sql`, remplacer `REMPLACER_PAR_TON_EMAIL` par cet e-mail, puis exécuter le fichier dans le SQL Editor. Ça t'inscrit dans la table `moderators` comme administrateur. Ne mets aucune clé secrète dans ce fichier.
 11. Recharger Memor'ia. L'onglet Compte affiche **Espace modération** : signalements, contenus masqués ou retirés, bannissement.
 12. Pour les messages privés, le direct et le badge vérifié, exécuter **une fois** `supabase/migrations/20261208010000_private_live_verified.sql` dans le SQL Editor. Ne pas relancer `schema.sql` ni la migration du 7 décembre. Le fichier est répétable. Il ajoute `profiles.is_verified`, les tables `private_messages`, `live_sessions`, `live_reactions`, `live_comments`, et marque le profil `069d1fb9-8a34-4237-a14f-ae1a44d1af45` comme vérifié s'il existe déjà.
+13. Pour le cinéma, exécuter **une fois** `supabase/migrations/20261208030000_cinema.sql`. Il crée `cinema_films` et ajoute quelques films officiels (Jesus Film Project et BibleProject - Français). Sans cette étape, l'onglet Cinéma montre déjà la même liste de repli.
+
+## Cinéma et musique
+
+L'onglet **Cinéma** propose des films et des vidéos sur Dieu et Jésus-Christ, avec un mode cinéma (fond noir, lecteur large). Un administrateur peut ajouter, modifier, masquer, supprimer et réordonner les films une fois la migration appliquée.
+
+La musique de fond est le chœur **Alléluia** du *Messie* de Haendel, enregistrement de 1953 dirigé par Hermann Scherchen (London Symphony Orchestra, London Philharmonic Choir). Durée 3 min 21 s, fichier `assets/audio/handel-hallelujah.m4a` (AAC, 96 kb/s). Les droits des interprètes et du producteur sont expirés dans l'Union européenne. Source : [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Handel_-_Messiah,_Part_2_(Scherchen)_-_45._Hallelujah.ogg). Ce n'est pas l'Alléluia de Leonard Cohen. Le bouton rond à côté de MBC coupe ou remet cette musique. Elle ne démarre qu'après un geste, reste basse, et se tait pendant un film, un direct ou un enregistrement.
 
 Les messages du forum, les réponses, les témoignages partagés et les hommages partagés restent sans date de fin. Un signalement ne les retire pas tout seul. Toi seul, comme modérateur, peux masquer, retirer (avec une raison notée) ou rétablir. La personne peut aussi supprimer son propre message, ou fermer son compte en gardant les messages sous le nom « Membre parti » (choix proposé) ou en demandant leur effacement.
 

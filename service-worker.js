@@ -1,4 +1,4 @@
-const CACHE = "memoria-pwa-v7";
+const CACHE = "memoria-pwa-v8";
 const FILES = [
   "./",
   "./index.html",
@@ -13,7 +13,8 @@ const FILES = [
   "./icons/icon-512.png",
   "./icons/icon-maskable-512.png",
   "./icons/apple-touch-icon.png",
-  "./icons/favicon-32.png"
+  "./icons/favicon-32.png",
+  "./assets/audio/handel-hallelujah.m4a"
 ];
 
 self.addEventListener("install", (event) => {

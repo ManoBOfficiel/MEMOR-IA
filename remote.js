@@ -551,6 +551,57 @@ export async function toggleLike(client, userId, liveId, liked) {
   if (error && !/duplicate|unique|23505/i.test(`${error.message} ${error.code || ""}`)) throw error;
 }
 
+export async function loadCinemaFilms(client) {
+  const { data, error } = await client
+    .from("cinema_films")
+    .select("id, title, description, youtube_id, category, language, position, is_published, created_at")
+    .order("position", { ascending: true })
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  return data || [];
+}
+
+export async function saveCinemaFilm(client, payload) {
+  const row = {
+    title: payload.title,
+    description: payload.description || null,
+    youtube_id: payload.youtubeId,
+    category: payload.category,
+    language: "fr",
+    is_published: payload.isPublished !== false
+  };
+  if (payload.id) {
+    assertUuid(payload.id);
+    const { error } = await client.from("cinema_films").update(row).eq("id", payload.id);
+    if (error) throw error;
+    return { id: payload.id };
+  }
+  row.position = Number.isFinite(payload.position) ? payload.position : 0;
+  const { data, error } = await client.from("cinema_films").insert(row).select("id").single();
+  if (error) throw error;
+  return data;
+}
+
+export async function setCinemaPublished(client, id, isPublished) {
+  assertUuid(id);
+  const { error } = await client.from("cinema_films").update({ is_published: isPublished }).eq("id", id);
+  if (error) throw error;
+}
+
+export async function deleteCinemaFilm(client, id) {
+  assertUuid(id);
+  const { error } = await client.from("cinema_films").delete().eq("id", id);
+  if (error) throw error;
+}
+
+export async function saveCinemaOrder(client, ids) {
+  for (let index = 0; index < ids.length; index += 1) {
+    assertUuid(ids[index]);
+    const { error } = await client.from("cinema_films").update({ position: index }).eq("id", ids[index]);
+    if (error) throw error;
+  }
+}
+
 export async function deleteMyAccount(client, mode) {
   const { error } = await client.rpc("delete_my_account", { mode });
   if (error) throw error;
