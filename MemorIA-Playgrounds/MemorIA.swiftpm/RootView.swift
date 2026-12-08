@@ -22,6 +22,11 @@ struct RootView: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 4)
         }
+        .overlay(alignment: .topTrailing) {
+            MBCMenu()
+                .padding(.top, 6)
+                .padding(.trailing, 12)
+        }
         .overlay(alignment: .bottom) {
             if let message = app.toast {
                 Text(message)

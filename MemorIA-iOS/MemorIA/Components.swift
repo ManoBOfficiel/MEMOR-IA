@@ -96,9 +96,44 @@ struct ScreenHeader: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 18)
+        .padding(.leading, 18)
+        .padding(.trailing, 72)
         .padding(.top, 8)
         .padding(.bottom, 10)
+    }
+}
+
+struct MBCMenu: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Menu {
+            Button {
+                app.open(.account)
+            } label: {
+                if app.session == nil {
+                    Text("Se connecter")
+                } else {
+                    MemberName(name: "Mon compte", verified: app.profile?.isVerified == true)
+                }
+            }
+            ShareLink(
+                item: URL(string: "https://manobofficiel.github.io/MEMOR-IA/")!,
+                subject: Text("MEMOR'IA"),
+                message: Text("Découvre MEMOR'IA")
+            ) {
+                Text("Partager l'application")
+            }
+        } label: {
+            Text("MBC")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(MemoriaTheme.accentInk(scheme))
+                .frame(width: 52, height: 52)
+                .background(MemoriaTheme.accent(scheme), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("MBC, compte et partage")
     }
 }
 
