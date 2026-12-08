@@ -2165,10 +2165,10 @@ function renderAccount() {
 function creditsCard() {
   return h("article", { class: "card stack" }, [
     h("h2", { text: "Crédits" }),
-    h("p", { text: "Musique : Alléluia, chœur du Messie de Georg Friedrich Haendel. Enregistrement de 1953 dirigé par Hermann Scherchen, avec le London Symphony Orchestra et le London Philharmonic Choir." }),
-    h("p", { class: "meta", text: "Les droits des interprètes et du producteur sont expirés dans l'Union européenne, plus de 70 ans après la publication. Ce n'est pas une œuvre sous copyright récente." }),
+    h("p", { text: "Musique de fond : Hallelujah, chœur du Messie (HWV 56) de Georg Friedrich Haendel. Enregistrement du 2 avril 1926 au Royal Albert Hall, Londres, par le Royal Choral Society et le Royal Albert Hall Orchestra, sous la direction de Malcolm Sargent (Electrola EJ 39)." }),
+    h("p", { class: "meta", text: "Source : Wikimedia Commons, fichier du Public Domain Project. Licence : domaine public, droits voisins expirés, aucune restriction connue." }),
     h("a", {
-      href: "https://commons.wikimedia.org/wiki/File:Handel_-_Messiah,_Part_2_(Scherchen)_-_45._Hallelujah.ogg",
+      href: "https://commons.wikimedia.org/wiki/File:PDP-CH_-_Royal_Choral_Society_-_Malcolm_Sargent_-_Messiah_-_Hallelujah_Chorus_-_Electrola-ej39-04871.flac",
       target: "_blank",
       rel: "noopener noreferrer",
       text: "Source : Wikimedia Commons"

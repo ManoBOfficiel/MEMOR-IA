@@ -59,8 +59,8 @@ test("le serveur et le client partagent les mêmes garde-fous", () => {
 });
 
 test("le cache du service worker couvre les fichiers servis", () => {
-  assert.match(worker, /memoria-pwa-v8/);
-  assert.doesNotMatch(worker, /memoria-pwa-v7/);
+  assert.match(worker, /memoria-pwa-v9/);
+  assert.doesNotMatch(worker, /memoria-pwa-v8/);
   assert.match(worker, /handel-hallelujah\.m4a/);
   assert.doesNotMatch(worker, /memoria-pwa-v1/);
   for (const file of ["index.html", "styles.css", "app.js", "config.js", "safety.js", "storage.js", "remote.js", "manifest.webmanifest"]) {
@@ -79,7 +79,8 @@ test("le cache du service worker couvre les fichiers servis", () => {
   assert.match(app, /Mode cinéma/);
   assert.match(app, /Quitter le mode cinéma/);
   assert.match(app, /handel-hallelujah\.m4a/);
-  assert.match(app, /Hermann Scherchen/);
+  assert.match(app, /Malcolm Sargent/);
+  assert.match(app, /Electrola EJ 39/);
   const cinema = readFileSync(new URL("../supabase/migrations/20261208030000_cinema.sql", import.meta.url), "utf8");
   assert.match(cinema, /create table if not exists public\.cinema_films/);
   assert.match(cinema, /youtube_id ~ '\^\[A-Za-z0-9_-\]\{11\}\$'/);

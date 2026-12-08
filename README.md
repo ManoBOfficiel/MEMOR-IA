@@ -79,7 +79,7 @@ export const MEMORIA_CONFIG = {
 ```
 
 7. Ne jamais y mettre la clé `service_role`, une clé `sb_secret_…`, ni la clé du modèle d'IA. L'application refuse une clé secrète et le dit à l'écran.
-8. Redéployer le site. Le service worker est en `memoria-pwa-v8` et recharge les fichiers dès que la connexion est là.
+8. Redéployer le site. Le service worker est en `memoria-pwa-v9` et recharge les fichiers dès que la connexion est là.
 
 9. Créer ton compte dans l'application, avec l'e-mail que tu veux utiliser pour modérer.
 10. Ouvrir `supabase/seed.moderator.sql`, remplacer `REMPLACER_PAR_TON_EMAIL` par cet e-mail, puis exécuter le fichier dans le SQL Editor. Ça t'inscrit dans la table `moderators` comme administrateur. Ne mets aucune clé secrète dans ce fichier.
@@ -91,7 +91,7 @@ export const MEMORIA_CONFIG = {
 
 L'onglet **Cinéma** propose des films et des vidéos sur Dieu et Jésus-Christ, avec un mode cinéma (fond noir, lecteur large). Un administrateur peut ajouter, modifier, masquer, supprimer et réordonner les films une fois la migration appliquée.
 
-La musique de fond est le chœur **Alléluia** du *Messie* de Haendel, enregistrement de 1953 dirigé par Hermann Scherchen (London Symphony Orchestra, London Philharmonic Choir). Durée 3 min 21 s, fichier `assets/audio/handel-hallelujah.m4a` (AAC, 96 kb/s). Les droits des interprètes et du producteur sont expirés dans l'Union européenne. Source : [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Handel_-_Messiah,_Part_2_(Scherchen)_-_45._Hallelujah.ogg). Ce n'est pas l'Alléluia de Leonard Cohen. Le bouton rond à côté de MBC coupe ou remet cette musique. Elle ne démarre qu'après un geste, reste basse, et se tait pendant un film, un direct ou un enregistrement.
+La musique de fond est **Hallelujah**, chœur du *Messie* (HWV 56) de Georg Friedrich Haendel. Enregistrement du 2 avril 1926 au Royal Albert Hall, Londres, par le Royal Choral Society et le Royal Albert Hall Orchestra, sous la direction de Malcolm Sargent (Electrola EJ 39). Le fichier `assets/audio/handel-hallelujah.m4a` est le même que celui de l'app iOS : AAC, 4 min 00, avec un fondu de boucle. Source : [Wikimedia Commons, Public Domain Project](https://commons.wikimedia.org/wiki/File:PDP-CH_-_Royal_Choral_Society_-_Malcolm_Sargent_-_Messiah_-_Hallelujah_Chorus_-_Electrola-ej39-04871.flac). Licence : domaine public, droits voisins expirés, aucune restriction connue. Ce n'est pas l'Alléluia de Leonard Cohen. Le bouton rond à côté de MBC coupe ou remet cette musique. Elle ne démarre qu'après un geste, reste basse, et se tait pendant un film, un direct ou un enregistrement.
 
 Les messages du forum, les réponses, les témoignages partagés et les hommages partagés restent sans date de fin. Un signalement ne les retire pas tout seul. Toi seul, comme modérateur, peux masquer, retirer (avec une raison notée) ou rétablir. La personne peut aussi supprimer son propre message, ou fermer son compte en gardant les messages sous le nom « Membre parti » (choix proposé) ou en demandant leur effacement.
 
