@@ -10,6 +10,7 @@ final class HallMusic {
     var cinema = false
     var live = false
     var souvenir = false
+    var messe = false
     var foreground = true
 
     @ObservationIgnored private var player: AVAudioPlayer?
@@ -17,7 +18,7 @@ final class HallMusic {
     @ObservationIgnored private var lookedUpRemote = false
 
     private var shouldPlay: Bool {
-        userWants && foreground && !cinema && !live && !souvenir
+        userWants && foreground && !cinema && !live && !souvenir && !messe
     }
 
     func refresh() {

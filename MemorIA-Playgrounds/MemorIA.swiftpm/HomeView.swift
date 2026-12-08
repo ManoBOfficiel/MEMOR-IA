@@ -52,6 +52,26 @@ struct HomeView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Cinéma, films sur Dieu et Jésus-Christ")
+            Button {
+                tab = .messe
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Messe")
+                        .font(.system(size: 13, weight: .bold))
+                        .tracking(1.4)
+                        .textCase(.uppercase)
+                    Text("Entrer dans la salle")
+                        .font(.system(size: 22, weight: .semibold, design: .serif))
+                    Text("Image, lumière, et chant.")
+                        .font(.subheadline)
+                }
+                .foregroundStyle(Color(red: 0.96, green: 0.9, blue: 0.78))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(18)
+                .background(Color(red: 0.2, green: 0.13, blue: 0.08), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Messe, entrer dans la salle")
             VStack(alignment: .leading, spacing: 12) {
                 SectionHeading(title: "Proches", actionTitle: "Ajouter") {
                     app.requestNewPerson = true

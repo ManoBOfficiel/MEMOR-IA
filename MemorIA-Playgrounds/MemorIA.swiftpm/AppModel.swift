@@ -9,6 +9,7 @@ enum AppTab: String, CaseIterable, Identifiable {
     case forum
     case live
     case cinema
+    case messe
     case account
 
     var id: String { rawValue }
@@ -22,6 +23,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .forum: "Forum"
         case .live: "Direct"
         case .cinema: "Cinéma"
+        case .messe: "Messe"
         case .account: "Compte"
         }
     }
@@ -35,6 +37,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .forum: "bubble.left.and.bubble.right"
         case .live: "video"
         case .cinema: "film"
+        case .messe: "building.columns"
         case .account: "person"
         }
     }
