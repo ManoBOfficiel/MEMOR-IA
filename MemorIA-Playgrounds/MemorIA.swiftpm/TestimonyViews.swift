@@ -142,7 +142,10 @@ struct TestimonyListView: View {
                         .font(.caption.weight(.bold))
                         .foregroundStyle(MemoriaTheme.accentText(scheme))
                     Text(item.title).font(.body.weight(.bold))
-                    Text("\(item.authorName) · \(French.formatStamp(item.createdAt))")
+                    HStack(spacing: 6) {
+                        MemberName(name: item.authorName, verified: item.authorVerified, font: .subheadline)
+                        Text("· \(French.formatStamp(item.createdAt))")
+                    }
                         .font(.subheadline)
                         .foregroundStyle(MemoriaTheme.muted(scheme))
                     if item.status == "hidden" || item.status == "removed" {

@@ -94,6 +94,7 @@ struct AccountView: View {
         Card {
             Text("Ton compte")
                 .font(.system(size: 22, weight: .semibold, design: .serif))
+            MemberName(name: app.profile?.displayName ?? "Membre", verified: app.profile?.isVerified == true)
             Text(app.session?.email ?? "")
             labeled("Nom affiché") {
                 TextField("Nom affiché", text: $profileName)
@@ -163,7 +164,7 @@ struct AccountView: View {
                 ForEach(app.reports) { report in
                     VStack(alignment: .leading, spacing: 8) {
                         Text("\(label(report.targetType)) · \(French.formatStamp(report.createdAt)) · \(report.reason)")
-                        if report.targetType == SharedTable.post || report.targetType == SharedTable.reply || report.targetType == SharedTable.testimony {
+                        if report.targetType == SharedTable.post || report.targetType == SharedTable.reply || report.targetType == SharedTable.testimony || report.targetType == SharedTable.liveComment {
                             WrapLayout(spacing: 8) {
                                 MemoriaButton(title: "Masquer", kind: .secondary) {
                                     Task { await app.moderate(kind: report.targetType, id: report.targetID, status: "hidden") }
@@ -179,6 +180,7 @@ struct AccountView: View {
                     }
                 }
             }
+            PrivateInbox()
             MemoriaButton(title: "Actualiser", kind: .secondary) { Task { await app.retry() } }
         }
     }
@@ -254,6 +256,8 @@ struct AccountView: View {
         switch type {
         case SharedTable.reply: "Réponse"
         case SharedTable.testimony: "Témoignage partagé"
+        case SharedTable.liveComment: "Commentaire du direct"
+        case SharedTable.privateMessage: "Message privé"
         case "user": "Membre"
         default: "Message"
         }

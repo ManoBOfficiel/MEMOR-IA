@@ -28,6 +28,7 @@ struct UserProfile: Equatable, Sendable {
     var role: String
     var termsAcceptedAt: Date?
     var termsVersion: String?
+    var isVerified: Bool = false
 
     var acceptedTerms: Bool {
         termsAcceptedAt != nil && termsVersion == AppConfig.termsVersion
@@ -43,6 +44,7 @@ struct ForumReply: Identifiable, Equatable, Sendable {
     var authorID: String
     var status: String
     var authorName: String
+    var authorVerified: Bool = false
 }
 
 struct ForumPost: Identifiable, Equatable, Sendable {
@@ -52,6 +54,7 @@ struct ForumPost: Identifiable, Equatable, Sendable {
     var authorID: String
     var status: String
     var authorName: String
+    var authorVerified: Bool = false
     var replies: [ForumReply]
 }
 
@@ -62,6 +65,7 @@ struct SharedTestimony: Identifiable, Equatable, Sendable {
     var category: String
     var authorID: String
     var authorName: String
+    var authorVerified: Bool = false
     var status: String
     var createdAt: Date
     var occurredOn: String?
@@ -71,12 +75,16 @@ enum SharedTable {
     static let post = "post"
     static let reply = "reply"
     static let testimony = "testimonies"
+    static let liveComment = "live_comment"
+    static let privateMessage = "private_message"
     static let departedName = "Membre parti"
 
     static func name(for kind: String) -> String {
         switch kind {
         case reply: return "replies"
         case testimony: return "testimonies"
+        case liveComment: return "live_comments"
+        case privateMessage: return "private_messages"
         default: return "posts"
         }
     }
@@ -256,7 +264,11 @@ actor RemoteClient {
     }
 
     func loadProfile(id: String) async throws -> UserProfile? {
-        let columns = ["id,display_name,role,terms_accepted_at,terms_version", "id,display_name,terms_accepted_at,terms_version"]
+        let columns = [
+            "id,display_name,role,terms_accepted_at,terms_version,is_verified",
+            "id,display_name,role,terms_accepted_at,terms_version",
+            "id,display_name,terms_accepted_at,terms_version"
+        ]
         var lastError: Error = RemoteFailure.transport
         for select in columns {
             do {
@@ -303,18 +315,14 @@ actor RemoteClient {
         let filter = moderator
             ? "(moderation_status.eq.visible,moderation_status.eq.hidden,moderation_status.eq.removed)"
             : "(moderation_status.eq.visible,author_id.eq.\(session.userID))"
-        let select = "id,body,created_at,author_id,moderation_status,author:profiles!posts_author_id_fkey(display_name),replies(id,body,created_at,author_id,moderation_status,author:profiles!replies_author_id_fkey(display_name))"
-        let data = try await rest(
-            method: "GET",
-            table: "posts",
-            query: [
-                URLQueryItem(name: "select", value: select),
-                URLQueryItem(name: "or", value: filter),
-                URLQueryItem(name: "order", value: "created_at.desc"),
-                URLQueryItem(name: "limit", value: "200")
-            ]
-        )
-        return try RemoteJSON.posts(from: data)
+        let base = "id,body,created_at,author_id,moderation_status,author:profiles!posts_author_id_fkey(display_name),replies(id,body,created_at,author_id,moderation_status,author:profiles!replies_author_id_fkey(display_name))"
+        let withBadge = base.replacingOccurrences(of: "display_name)", with: "display_name,is_verified)")
+        let rows = try await rowsTrying(table: "posts", selects: [withBadge, base], extra: [
+            URLQueryItem(name: "or", value: filter),
+            URLQueryItem(name: "order", value: "created_at.desc"),
+            URLQueryItem(name: "limit", value: "200")
+        ])
+        return rows.compactMap(RemoteJSON.post)
     }
 
     func loadSharedTestimonies(moderator: Bool) async throws -> [SharedTestimony] {
@@ -322,17 +330,14 @@ actor RemoteClient {
         let filter = moderator
             ? "(moderation_status.eq.visible,moderation_status.eq.hidden,moderation_status.eq.removed)"
             : "(moderation_status.eq.visible,author_id.eq.\(session.userID))"
-        let data = try await rest(
-            method: "GET",
-            table: "testimonies",
-            query: [
-                URLQueryItem(name: "select", value: "id,title,body,category,author_id,moderation_status,created_at,experience_date,author:profiles!testimonies_author_id_fkey(display_name)"),
-                URLQueryItem(name: "or", value: filter),
-                URLQueryItem(name: "order", value: "created_at.desc"),
-                URLQueryItem(name: "limit", value: "200")
-            ]
-        )
-        return try RemoteJSON.sharedTestimonies(from: data)
+        let withBadge = "id,title,body,category,author_id,moderation_status,created_at,experience_date,author:profiles!testimonies_author_id_fkey(display_name,is_verified)"
+        let base = withBadge.replacingOccurrences(of: ",is_verified", with: "")
+        let rows = try await rowsTrying(table: "testimonies", selects: [withBadge, base], extra: [
+            URLQueryItem(name: "or", value: filter),
+            URLQueryItem(name: "order", value: "created_at.desc"),
+            URLQueryItem(name: "limit", value: "200")
+        ])
+        return RemoteJSON.sharedTestimonies(rows)
     }
 
     func loadBlocks() async throws -> [BlockRow] {
@@ -523,7 +528,27 @@ actor RemoteClient {
         }
     }
 
-    private func rest(
+    func rowsTrying(table: String, selects: [String], extra: [URLQueryItem]) async throws -> [[String: Any]] {
+        var last: Error = RemoteFailure.schemaMissing
+        for select in selects {
+            do {
+                let data = try await rest(
+                    method: "GET",
+                    table: table,
+                    query: [URLQueryItem(name: "select", value: select)] + extra
+                )
+                return try RemoteJSON.rows(data)
+            } catch {
+                last = error
+                if case RemoteFailure.schemaMissing = error { continue }
+                if case RemoteFailure.rejected = error { continue }
+                throw error
+            }
+        }
+        throw last
+    }
+
+    func rest(
         method: String,
         table: String,
         query: [URLQueryItem] = [],
@@ -837,7 +862,8 @@ enum RemoteJSON {
             displayName: name,
             role: row["role"] as? String ?? "member",
             termsAcceptedAt: APIDate.parse(row["terms_accepted_at"] as? String),
-            termsVersion: row["terms_version"] as? String
+            termsVersion: row["terms_version"] as? String,
+            isVerified: flag(row["is_verified"])
         )
     }
 
@@ -858,6 +884,7 @@ enum RemoteJSON {
             authorID: authorID,
             status: row["moderation_status"] as? String ?? "visible",
             authorName: displayName(row["author"]) ?? "Membre",
+            authorVerified: flag(verifiedValue(row["author"])),
             replies: replies
         )
     }
@@ -873,12 +900,17 @@ enum RemoteJSON {
             createdAt: created,
             authorID: authorID,
             status: row["moderation_status"] as? String ?? "visible",
-            authorName: displayName(row["author"]) ?? "Membre"
+            authorName: displayName(row["author"]) ?? "Membre",
+            authorVerified: flag(verifiedValue(row["author"]))
         )
     }
 
     static func sharedTestimonies(from data: Data) throws -> [SharedTestimony] {
-        try rows(data).compactMap { row in
+        try sharedTestimonies(rows(data))
+    }
+
+    static func sharedTestimonies(_ list: [[String: Any]]) -> [SharedTestimony] {
+        list.compactMap { row in
             guard let id = row["id"] as? String,
                   let title = row["title"] as? String,
                   let body = row["body"] as? String,
@@ -892,6 +924,7 @@ enum RemoteJSON {
                 category: category,
                 authorID: authorID,
                 authorName: displayName(row["author"]) ?? "Membre",
+                authorVerified: flag(verifiedValue(row["author"])),
                 status: row["moderation_status"] as? String ?? "visible",
                 createdAt: created,
                 occurredOn: row["experience_date"] as? String
@@ -936,5 +969,18 @@ enum RemoteJSON {
             return list.first?["display_name"] as? String
         }
         return nil
+    }
+
+    static func verifiedValue(_ value: Any?) -> Any? {
+        if let object = value as? [String: Any] { return object["is_verified"] }
+        if let list = value as? [[String: Any]] { return list.first?["is_verified"] }
+        return nil
+    }
+
+    static func flag(_ value: Any?) -> Bool {
+        if let bit = value as? Bool { return bit }
+        if let number = value as? Int { return number != 0 }
+        if let text = value as? String { return text == "true" || text == "t" }
+        return false
     }
 }

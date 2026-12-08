@@ -73,6 +73,7 @@ struct ForumView: View {
                     postCard(post)
                 }
             }
+            PrivateDesk()
             MemoriaButton(title: "Actualiser", kind: .secondary) { Task { await app.retry() } }
         }
     }
@@ -101,7 +102,7 @@ struct ForumView: View {
 
     private func postCard(_ post: ForumPost) -> some View {
         Card {
-            postHead(name: post.authorName, date: post.createdAt, status: post.status)
+            postHead(name: post.authorName, verified: post.authorVerified, date: post.createdAt, status: post.status)
             Text(post.body)
             SharedItemActions(authorID: post.authorID, kind: SharedTable.post, itemID: post.id, status: post.status, replyTitle: "Répondre") {
                 openReply = openReply == post.id ? nil : post.id
@@ -111,7 +112,7 @@ struct ForumView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(replies) { reply in
                         VStack(alignment: .leading, spacing: 8) {
-                            postHead(name: reply.authorName, date: reply.createdAt, status: reply.status)
+                            postHead(name: reply.authorName, verified: reply.authorVerified, date: reply.createdAt, status: reply.status)
                             Text(reply.body)
                             SharedItemActions(authorID: reply.authorID, kind: SharedTable.reply, itemID: reply.id, status: reply.status)
                         }
@@ -133,9 +134,9 @@ struct ForumView: View {
         }
     }
 
-    private func postHead(name: String, date: Date, status: String) -> some View {
+    private func postHead(name: String, verified: Bool, date: Date, status: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(name).font(.body.weight(.bold))
+            MemberName(name: name, verified: verified)
             Text(French.formatStamp(date))
                 .font(.subheadline)
                 .foregroundStyle(MemoriaTheme.muted(scheme))

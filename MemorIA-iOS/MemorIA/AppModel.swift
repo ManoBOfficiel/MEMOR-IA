@@ -8,6 +8,7 @@ enum AppTab: String, CaseIterable, Identifiable {
     case testimonies
     case chat
     case forum
+    case live
     case account
 
     var id: String { rawValue }
@@ -19,6 +20,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .testimonies: "Témoignages"
         case .chat: "IA"
         case .forum: "Forum"
+        case .live: "Direct"
         case .account: "Compte"
         }
     }
@@ -30,6 +32,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .testimonies: "text.book.closed"
         case .chat: "bubble.left"
         case .forum: "bubble.left.and.bubble.right"
+        case .live: "video"
         case .account: "person"
         }
     }
@@ -48,6 +51,14 @@ final class AppModel {
     var posts: [ForumPost] = []
     var sharedTestimonies: [SharedTestimony] = []
     var reports: [ReportRow] = []
+    var privateMessages: [PrivateMessage] = []
+    var privateReady = false
+    var lives: [LiveSession] = []
+    var liveReady = false
+    var focusedLiveID: String?
+    var liveComments: [LiveComment] = []
+    var liveHeartCount = 0
+    var liveLiked = false
     var remoteError = false
     var chatPending = false
     var toast: String?
@@ -91,6 +102,10 @@ final class AppModel {
             blocks = []
             reports = []
             sharedTestimonies = []
+            privateMessages = []
+            privateReady = false
+            lives = []
+            liveReady = false
             suspended = false
             moderator = false
             sharedReady = false
@@ -105,6 +120,10 @@ final class AppModel {
             blocks = []
             reports = []
             sharedTestimonies = []
+            privateMessages = []
+            privateReady = false
+            lives = []
+            liveReady = false
             suspended = false
             moderator = false
             sharedReady = false
@@ -139,6 +158,7 @@ final class AppModel {
                 sharedTestimonies = []
                 sharedReady = false
             }
+            await loadCommunity()
             remoteError = false
         } catch {
             session = await client.current()
@@ -403,6 +423,142 @@ final class AppModel {
         chatPending = false
     }
 
+    func sendProposal(category: String, subject: String, body: String) async -> String? {
+        let title = French.cleanLine(subject, max: 120)
+        let text = French.cleanText(body, max: 4000)
+        let kind = French.cleanLine(category, max: 40)
+        if title.isEmpty || text.isEmpty || kind.isEmpty { return "La proposition est incomplète." }
+        if Safety.isBlocked(title) || Safety.isBlocked(text) { return blockedToast }
+        do {
+            try await client.sendProposal(category: kind, subject: title, body: text)
+            await loadCommunity()
+            showToast("Proposition envoyée à l'équipe. Elle reste, sans date de fin.")
+            return nil
+        } catch RemoteFailure.schemaMissing {
+            return "Les messages privés arrivent bientôt."
+        } catch {
+            return (error as? RemoteFailure)?.french(auth: false) ?? "L'envoi n'a pas abouti. Réessaie."
+        }
+    }
+
+    func replyPrivate(to message: PrivateMessage, body: String) async {
+        let text = French.cleanText(body, max: 4000)
+        if text.isEmpty { showToast("Écris quelques mots."); return }
+        if Safety.isBlocked(text) { showToast(blockedToast); return }
+        let recipient = message.senderID
+        let subject = message.subject.hasPrefix("Re:") ? message.subject : "Re: \(message.subject)"
+        do {
+            try await client.replyPrivate(parentID: message.parentID ?? message.id, recipientID: recipient, subject: French.cleanLine(subject, max: 120), body: text)
+            await loadCommunity()
+            showToast("Réponse privée envoyée. Elle reste, sans date de fin.")
+        } catch RemoteFailure.schemaMissing {
+            showToast("Les messages privés arrivent bientôt.")
+        } catch {
+            showToast((error as? RemoteFailure)?.french(auth: false) ?? "L'envoi n'a pas abouti. Réessaie.")
+        }
+    }
+
+    func markPrivateRead(_ id: String) async {
+        guard let index = privateMessages.firstIndex(where: { $0.id == id && $0.readAt == nil }) else { return }
+        do {
+            try await client.markPrivateRead(id)
+            privateMessages[index].readAt = Date()
+        } catch {
+            return
+        }
+    }
+
+    func refreshLiveList() async {
+        guard session != nil else { return }
+        do {
+            lives = try await client.loadLiveSessions()
+            liveReady = true
+            if focusedLiveID == nil { focusedLiveID = lives.first?.id }
+            if let id = focusedLiveID { await focusLive(id, quiet: true) }
+        } catch RemoteFailure.schemaMissing {
+            lives = []
+            liveReady = false
+        } catch {
+            return
+        }
+    }
+
+    func focusLive(_ id: String, quiet: Bool = false) async {
+        focusedLiveID = id
+        do {
+            liveComments = try await client.loadLiveComments(sessionID: id)
+            liveHeartCount = (try? await client.heartCount(sessionID: id)) ?? liveHeartCount
+            liveLiked = (try? await client.isLiked(sessionID: id)) ?? liveLiked
+        } catch RemoteFailure.schemaMissing {
+            liveReady = false
+        } catch {
+            if !quiet { showToast("Le direct n'a pas pu être actualisé.") }
+        }
+    }
+
+    func createLive(title: String, youtubeURL: String, status: String) async -> String? {
+        let cleanTitle = French.cleanLine(title, max: 120)
+        let url = youtubeURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleanTitle.isEmpty || YouTubeID.parse(url) == nil { return "Indique un titre et une adresse YouTube." }
+        if Safety.isBlocked(cleanTitle) { return blockedToast }
+        do {
+            try await client.createLive(title: cleanTitle, youtubeURL: url, status: status)
+            await refreshLiveList()
+            showToast("Direct publié. Il reste, sans date de fin.")
+            return nil
+        } catch RemoteFailure.schemaMissing {
+            return "Les directs arrivent bientôt."
+        } catch {
+            return (error as? RemoteFailure)?.french(auth: false) ?? "L'envoi n'a pas abouti. Réessaie."
+        }
+    }
+
+    func sendHeart(_ sessionID: String) async {
+        do {
+            try await client.sendHeart(sessionID: sessionID)
+            if focusedLiveID == sessionID { liveHeartCount += 1 }
+        } catch {
+            showToast("Le cœur n'a pas pu être envoyé.")
+        }
+    }
+
+    func toggleLike(_ sessionID: String) async {
+        do {
+            liveLiked = try await client.toggleLike(sessionID: sessionID)
+        } catch {
+            showToast("Le j'aime n'a pas pu être enregistré.")
+        }
+    }
+
+    func postLiveComment(_ raw: String) async {
+        guard let id = focusedLiveID else { return }
+        let text = French.cleanText(raw, max: 2000)
+        if text.isEmpty { return }
+        if Safety.isBlocked(text) { showToast(blockedToast); return }
+        do {
+            try await client.postLiveComment(sessionID: id, body: text)
+            await focusLive(id, quiet: true)
+        } catch RemoteFailure.schemaMissing {
+            showToast("Les commentaires arrivent bientôt.")
+        } catch {
+            showToast((error as? RemoteFailure)?.french(auth: false) ?? "L'envoi n'a pas abouti. Réessaie.")
+        }
+    }
+
+    private func loadCommunity() async {
+        guard session != nil else { return }
+        do {
+            privateMessages = try await client.loadPrivateMessages(moderator: moderator)
+            privateReady = true
+        } catch RemoteFailure.schemaMissing {
+            privateMessages = []
+            privateReady = false
+        } catch {
+            privateReady = false
+        }
+        await refreshLiveList()
+    }
+
     private var blockedToast: String { "Message supprimé automatiquement : contenu interdit." }
 
     private func clearAccountState() {
@@ -412,6 +568,14 @@ final class AppModel {
         blocks = []
         reports = []
         sharedTestimonies = []
+        privateMessages = []
+        privateReady = false
+        lives = []
+        liveReady = false
+        focusedLiveID = nil
+        liveComments = []
+        liveHeartCount = 0
+        liveLiked = false
         suspended = false
         moderator = false
         sharedReady = false

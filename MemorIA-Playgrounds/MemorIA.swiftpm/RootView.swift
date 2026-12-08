@@ -14,6 +14,7 @@ struct RootView: View {
             tabView(for: .testimonies) { TestimonyFlow() }
             tabView(for: .chat) { ChatView() }
             tabView(for: .forum) { ForumView() }
+            tabView(for: .live) { LiveSpaceView() }
             tabView(for: .account) { AccountView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 8) {
