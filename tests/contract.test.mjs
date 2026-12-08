@@ -59,7 +59,8 @@ test("le serveur et le client partagent les mêmes garde-fous", () => {
 });
 
 test("le cache du service worker couvre les fichiers servis", () => {
-  assert.match(worker, /memoria-pwa-v6/);
+  assert.match(worker, /memoria-pwa-v7/);
+  assert.doesNotMatch(worker, /memoria-pwa-v6/);
   assert.doesNotMatch(worker, /memoria-pwa-v1/);
   for (const file of ["index.html", "styles.css", "app.js", "config.js", "safety.js", "storage.js", "remote.js", "manifest.webmanifest"]) {
     assert.match(worker, new RegExp(file.replace(".", "\\.")));
@@ -67,6 +68,13 @@ test("le cache du service worker couvre les fichiers servis", () => {
   assert.match(html, /lang="fr"/);
   assert.match(html, /app\.js/);
   assert.match(html, /manifest\.webmanifest/);
+  assert.match(html, /aria-label="MBC – compte et partage"/);
+  const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+  assert.match(app, /Partager l'application/);
+  assert.match(app, /title: "MEMOR'IA"/);
+  assert.match(app, /text: "Découvre MEMOR'IA"/);
+  assert.match(app, /url: "https:\/\/manobofficiel\.github\.io\/MEMOR-IA\/"/);
+  assert.match(app, /Lien copié/);
   for (const icon of manifest.icons) {
     assert.match(worker, new RegExp(icon.src.replace(".", "\\.")));
     readFileSync(new URL(`../${icon.src}`, import.meta.url));

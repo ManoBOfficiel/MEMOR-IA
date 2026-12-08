@@ -381,6 +381,7 @@ function updateChrome() {
   document.getElementById("eyebrow").textContent = meta.eyebrow;
   document.title = state.screen === "home" ? "Memor'ia" : `${meta.title} · Memor'ia`;
   document.getElementById("back-button").hidden = !meta.back;
+  syncMbcMenu();
   document.querySelectorAll(".tab").forEach((button) => {
     const on = button.dataset.screen === meta.tab;
     button.classList.toggle("active", on);
@@ -2131,7 +2132,80 @@ function clearDraftsIfLeaving(next) {
   if (state.screen === "testimony-form" && next !== "testimony-form") prepareTestimonyDraft();
 }
 
+const SHARE_APP = {
+  title: "MEMOR'IA",
+  text: "Découvre MEMOR'IA",
+  url: "https://manobofficiel.github.io/MEMOR-IA/"
+};
+
+function mbcOpen() {
+  return document.getElementById("mbc-button")?.getAttribute("aria-expanded") === "true";
+}
+
+function syncMbcMenu() {
+  const menu = document.getElementById("mbc-menu");
+  if (!menu) return;
+  const loggedIn = Boolean(sessionUser);
+  const focused = document.activeElement?.dataset?.action || "";
+  menu.replaceChildren(
+    h("button", { type: "button", class: "mbc-item", role: "menuitem", dataset: { action: "mbc-account" } }, [
+      h("span", { text: loggedIn ? "Mon compte" : "Se connecter" }),
+      loggedIn && profile?.is_verified ? verifiedMark() : null
+    ]),
+    h("button", { type: "button", class: "mbc-item", role: "menuitem", dataset: { action: "mbc-share" }, text: "Partager l'application" })
+  );
+  if (mbcOpen() && focused) menu.querySelector(`[data-action="${focused}"]`)?.focus();
+}
+
+function setMbcOpen(open, restoreFocus) {
+  const button = document.getElementById("mbc-button");
+  const menu = document.getElementById("mbc-menu");
+  if (!button || !menu) return;
+  if (open) syncMbcMenu();
+  button.setAttribute("aria-expanded", open ? "true" : "false");
+  menu.hidden = !open;
+  if (open) menu.querySelector("[role='menuitem']")?.focus();
+  else if (restoreFocus) button.focus();
+}
+
+function closeMbcMenu(restoreFocus) {
+  if (!mbcOpen()) return;
+  setMbcOpen(false, restoreFocus);
+}
+
+async function copyAppLink(url) {
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(url);
+    else throw new Error("clipboard");
+  } catch {
+    const field = document.createElement("textarea");
+    field.value = url;
+    field.setAttribute("readonly", "");
+    field.style.position = "fixed";
+    field.style.left = "-9999px";
+    document.body.append(field);
+    field.select();
+    document.execCommand("copy");
+    field.remove();
+  }
+  toast("Lien copié");
+}
+
+async function shareApp() {
+  closeMbcMenu(false);
+  if (typeof navigator.share === "function") {
+    try {
+      await navigator.share(SHARE_APP);
+      return;
+    } catch (error) {
+      if (error?.name === "AbortError") return;
+    }
+  }
+  await copyAppLink(SHARE_APP.url);
+}
+
 async function show(screen, extra = {}) {
+  closeMbcMenu(false);
   clearDraftsIfLeaving(screen);
   if (Object.prototype.hasOwnProperty.call(extra, "personId") && extra.personId !== state.personId) {
     state.guestEditId = null;
@@ -2991,6 +3065,10 @@ function startDictation(button) {
 }
 
 function bind() {
+  document.getElementById("mbc-button")?.addEventListener("click", () => {
+    setMbcOpen(!mbcOpen(), false);
+  });
+
   document.getElementById("back-button").addEventListener("click", async () => {
     const meta = screenMeta();
     if (!meta.back || !(await guardLeave())) return;
@@ -3038,7 +3116,30 @@ function bind() {
     if (event.target.id === "person-relation") syncRelationChips(event.target.value);
   });
 
+  document.addEventListener("click", (event) => {
+    const slot = document.getElementById("mbc-slot");
+    if (mbcOpen() && slot && !slot.contains(event.target)) closeMbcMenu(false);
+  });
+
   document.addEventListener("keydown", (event) => {
+    if (mbcOpen() && !dialogOpen) {
+      const menu = document.getElementById("mbc-menu");
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeMbcMenu(true);
+        return;
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const items = [...(menu?.querySelectorAll("[role='menuitem']") || [])];
+        if (!items.length) return;
+        event.preventDefault();
+        const index = items.indexOf(document.activeElement);
+        const next = event.key === "ArrowDown" ? index + 1 : index - 1;
+        items[(next + items.length) % items.length].focus();
+        return;
+      }
+      if (menu) trapFocus(menu, event);
+    }
     if (event.key === "Escape" && !dialogOpen && state.lightboxId) {
       state.lightboxId = "";
       syncLightbox();
@@ -3049,6 +3150,11 @@ function bind() {
 async function handleAction(action, button) {
   busy = true;
   try {
+  if (action === "mbc-account") {
+    closeMbcMenu(false);
+    return navigate("account");
+  }
+  if (action === "mbc-share") return shareApp();
   if (action === "go") return navigate(button.dataset.screen);
   if (action === "open-live") return navigate("live-room", { liveId: button.dataset.id });
   if (action === "proposal-category") {

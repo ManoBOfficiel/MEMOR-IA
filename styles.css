@@ -96,11 +96,66 @@ button, a, label.btn, .tab { touch-action: manipulation; }
   z-index: 5;
   width: min(740px, 100%);
   margin: 0 auto;
-  padding: calc(12px + env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) 12px max(18px, env(safe-area-inset-left));
+  padding: calc(12px + env(safe-area-inset-top)) calc(64px + env(safe-area-inset-right)) 12px max(18px, env(safe-area-inset-left));
   background: color-mix(in srgb, var(--bg) 88%, transparent);
   backdrop-filter: blur(16px);
   border-bottom: 1px solid transparent;
 }
+.mbc-slot {
+  position: absolute;
+  z-index: 2;
+  top: calc(8px + env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
+}
+.mbc-button {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+.mbc-button[aria-expanded="true"] { background: var(--accent-press); }
+.mbc-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: min(260px, calc(100vw - 24px));
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--card-solid);
+  box-shadow: var(--shadow);
+}
+.mbc-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+.mbc-item:hover,
+.mbc-item:focus-visible { background: var(--soft); }
 .back-button {
   display: inline-flex;
   align-items: center;
