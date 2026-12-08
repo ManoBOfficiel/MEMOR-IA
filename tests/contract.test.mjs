@@ -43,10 +43,23 @@ test("le serveur et le client partagent les mêmes garde-fous", () => {
   assert.match(migration, /Membre parti/);
   assert.match(migration, /guestbook_entries/);
   assert.doesNotMatch(migration, /pg_cron/);
+  const next = readFileSync(new URL("../supabase/migrations/20261208010000_private_live_verified.sql", import.meta.url), "utf8");
+  assert.match(next, /profiles add column if not exists is_verified/);
+  assert.match(next, /create table if not exists public\.private_messages/);
+  assert.match(next, /create table if not exists public\.live_sessions/);
+  assert.match(next, /create table if not exists public\.live_reactions/);
+  assert.match(next, /create table if not exists public\.live_comments/);
+  assert.match(next, /live_reactions_one_like_idx/);
+  assert.match(next, /069d1fb9-8a34-4237-a14f-ae1a44d1af45/);
+  assert.match(next, /supabase_realtime/);
+  assert.match(next, /'live_comment'/);
+  assert.doesNotMatch(next, /pg_cron/);
+  assert.match(schema, /private_messages/);
+  assert.match(schema, /is_verified boolean not null default false/);
 });
 
 test("le cache du service worker couvre les fichiers servis", () => {
-  assert.match(worker, /memoria-pwa-v5/);
+  assert.match(worker, /memoria-pwa-v6/);
   assert.doesNotMatch(worker, /memoria-pwa-v1/);
   for (const file of ["index.html", "styles.css", "app.js", "config.js", "safety.js", "storage.js", "remote.js", "manifest.webmanifest"]) {
     assert.match(worker, new RegExp(file.replace(".", "\\.")));

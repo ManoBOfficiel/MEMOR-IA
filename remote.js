@@ -36,6 +36,22 @@ export function mapAuthError(error) {
   return "La connexion n'a pas abouti. Réessaie dans un instant.";
 }
 
+export function isMissingSchema(error) {
+  const text = `${error?.code || ""} ${error?.message || ""} ${error?.details || ""}`;
+  return /42703|42P01|PGRST204|PGRST205|schema cache|does not exist|Could not find the/i.test(text);
+}
+
+async function rows(query, fallback) {
+  const first = await query;
+  if (!first.error) return first.data || [];
+  if (fallback && isMissingSchema(first.error)) {
+    const second = await fallback();
+    if (second.error) throw second.error;
+    return second.data || [];
+  }
+  throw first.error;
+}
+
 export function mapWriteError(error) {
   const msg = `${error?.message || ""} ${error?.details || ""}`;
   if (/contenu interdit|nom refusé/i.test(msg)) return "Ce message contient un mot qui n'est pas accepté ici.";
@@ -70,13 +86,20 @@ export async function ensureProfile(client, user) {
 
 export async function loadProfile(client, userId) {
   assertUuid(userId);
-  const { data, error } = await client
+  const first = await client
+    .from("profiles")
+    .select("id, display_name, role, is_verified, terms_accepted_at, terms_version")
+    .eq("id", userId)
+    .maybeSingle();
+  if (!first.error) return first.data;
+  if (!isMissingSchema(first.error)) throw first.error;
+  const second = await client
     .from("profiles")
     .select("id, display_name, role, terms_accepted_at, terms_version")
     .eq("id", userId)
     .maybeSingle();
-  if (error) throw error;
-  return data;
+  if (second.error) throw second.error;
+  return second.data ? { ...second.data, is_verified: false } : second.data;
 }
 
 export async function loadOwnSuspension(client, userId) {
@@ -91,21 +114,25 @@ export async function loadOwnSuspension(client, userId) {
 }
 
 export async function loadForum(client) {
-  const { data, error } = await client
-    .from("posts")
-    .select(`
+  const verified = `
+      id, body, created_at, author_id, moderation_status, removal_reason,
+      author:profiles!posts_author_id_fkey ( display_name, is_verified ),
+      replies (
+        id, body, created_at, author_id, moderation_status, removal_reason,
+        author:profiles!replies_author_id_fkey ( display_name, is_verified )
+      )`;
+  const plain = `
       id, body, created_at, author_id, moderation_status, removal_reason,
       author:profiles!posts_author_id_fkey ( display_name ),
       replies (
         id, body, created_at, author_id, moderation_status, removal_reason,
         author:profiles!replies_author_id_fkey ( display_name )
-      )
-    `)
-    .eq("moderation_status", "visible")
-    .order("created_at", { ascending: false })
-    .limit(40);
-  if (error) throw error;
-  return (data || []).map((post) => ({
+      )`;
+  const data = await rows(
+    client.from("posts").select(verified).eq("moderation_status", "visible").order("created_at", { ascending: false }).limit(40),
+    () => client.from("posts").select(plain).eq("moderation_status", "visible").order("created_at", { ascending: false }).limit(40)
+  );
+  return data.map((post) => ({
     ...post,
     replies: [...(post.replies || [])].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
   }));
@@ -113,12 +140,10 @@ export async function loadForum(client) {
 
 export async function loadBlocks(client, userId) {
   assertUuid(userId);
-  const { data, error } = await client
-    .from("blocks")
-    .select("blocked_id, created_at, blocked:profiles!blocks_blocked_id_fkey ( display_name )")
-    .eq("blocker_id", userId);
-  if (error) throw error;
-  return data || [];
+  return rows(
+    client.from("blocks").select("blocked_id, created_at, blocked:profiles!blocks_blocked_id_fkey ( display_name, is_verified )").eq("blocker_id", userId),
+    () => client.from("blocks").select("blocked_id, created_at, blocked:profiles!blocks_blocked_id_fkey ( display_name )").eq("blocker_id", userId)
+  );
 }
 
 export async function loadReports(client) {
@@ -132,12 +157,10 @@ export async function loadReports(client) {
 }
 
 export async function loadSuspensions(client) {
-  const { data, error } = await client
-    .from("suspensions")
-    .select("user_id, reason, created_at, person:profiles!suspensions_user_id_fkey ( display_name )")
-    .order("created_at", { ascending: false });
-  if (error) throw error;
-  return data || [];
+  return rows(
+    client.from("suspensions").select("user_id, reason, created_at, person:profiles!suspensions_user_id_fkey ( display_name, is_verified )").order("created_at", { ascending: false }),
+    () => client.from("suspensions").select("user_id, reason, created_at, person:profiles!suspensions_user_id_fkey ( display_name )").order("created_at", { ascending: false })
+  );
 }
 
 export async function acceptTerms(client, userId) {
@@ -168,7 +191,14 @@ export async function publishReply(client, userId, postId, body) {
   if (error) throw error;
 }
 
-const CONTENT_TABLES = { post: "posts", reply: "replies", testimony: "testimonies", guestbook: "guestbook_entries" };
+const CONTENT_TABLES = {
+  post: "posts",
+  reply: "replies",
+  testimony: "testimonies",
+  guestbook: "guestbook_entries",
+  live_comment: "live_comments",
+  private_message: "private_messages"
+};
 
 export async function deleteContent(client, kind, id) {
   const table = CONTENT_TABLES[kind];
@@ -181,7 +211,7 @@ export async function deleteContent(client, kind, id) {
 export async function reportContent(client, userId, targetType, targetId, reason) {
   assertUuid(userId);
   assertUuid(targetId);
-  if (!["post", "reply", "user", "testimony", "guestbook"].includes(targetType)) throw new Error("identifiant");
+  if (!["post", "reply", "user", "testimony", "guestbook", "live_comment"].includes(targetType)) throw new Error("identifiant");
   const { error } = await client.from("reports").insert({
     reporter_id: userId,
     target_type: targetType,
@@ -247,19 +277,20 @@ async function readInvokeError(error) {
 }
 
 export async function loadTestimonies(client) {
-  const { data, error } = await client
-    .from("testimonies")
-    .select(`
+  const verified = `
+      id, title, category, body, experience_date, loved_one_label, audio_path,
+      moderation_status, removal_reason, created_at, author_id,
+      author:profiles!testimonies_author_id_fkey ( display_name, is_verified ),
+      testimony_reactions ( user_id )`;
+  const plain = `
       id, title, category, body, experience_date, loved_one_label, audio_path,
       moderation_status, removal_reason, created_at, author_id,
       author:profiles!testimonies_author_id_fkey ( display_name ),
-      testimony_reactions ( user_id )
-    `)
-    .eq("moderation_status", "visible")
-    .order("created_at", { ascending: false })
-    .limit(40);
-  if (error) throw error;
-  return data || [];
+      testimony_reactions ( user_id )`;
+  return rows(
+    client.from("testimonies").select(verified).eq("moderation_status", "visible").order("created_at", { ascending: false }).limit(40),
+    () => client.from("testimonies").select(plain).eq("moderation_status", "visible").order("created_at", { ascending: false }).limit(40)
+  );
 }
 
 export async function uploadTestimonyAudio(client, userId, storyId, blob, contentType) {
@@ -306,33 +337,218 @@ export async function publishGuestbook(client, userId, payload) {
 }
 
 export async function loadGuestbookEntries(client) {
-  const { data, error } = await client
-    .from("guestbook_entries")
-    .select(`
+  const verified = `
       id, body, signer_name, loved_one_label, moderation_status, removal_reason, created_at, author_id,
-      author:profiles!guestbook_entries_author_id_fkey ( display_name )
-    `)
-    .eq("moderation_status", "visible")
-    .order("created_at", { ascending: false })
-    .limit(40);
-  if (error) throw error;
-  return data || [];
+      author:profiles!guestbook_entries_author_id_fkey ( display_name, is_verified )`;
+  const plain = `
+      id, body, signer_name, loved_one_label, moderation_status, removal_reason, created_at, author_id,
+      author:profiles!guestbook_entries_author_id_fkey ( display_name )`;
+  return rows(
+    client.from("guestbook_entries").select(verified).eq("moderation_status", "visible").order("created_at", { ascending: false }).limit(40),
+    () => client.from("guestbook_entries").select(plain).eq("moderation_status", "visible").order("created_at", { ascending: false }).limit(40)
+  );
 }
 
 export async function loadRemovedContent(client) {
   const tables = [
-    ["post", "posts", "id, body, moderation_status, removal_reason, removed_at, created_at, author_id, author:profiles!posts_author_id_fkey(display_name)"],
-    ["reply", "replies", "id, body, moderation_status, removal_reason, removed_at, created_at, author_id, author:profiles!replies_author_id_fkey(display_name)"],
-    ["testimony", "testimonies", "id, title, body, moderation_status, removal_reason, removed_at, created_at, author_id, author:profiles!testimonies_author_id_fkey(display_name)"],
-    ["guestbook", "guestbook_entries", "id, body, signer_name, moderation_status, removal_reason, removed_at, created_at, author_id, author:profiles!guestbook_entries_author_id_fkey(display_name)"]
+    ["post", "posts", "id, body, moderation_status, removal_reason, removed_at, created_at, author_id, author:profiles!posts_author_id_fkey(display_name, is_verified)", "id, body, moderation_status, removal_reason, removed_at, created_at, author_id, author:profiles!posts_author_id_fkey(display_name)"],
+    ["reply", "replies", "id, body, moderation_status, removal_reason, removed_at, created_at, author_id, author:profiles!replies_author_id_fkey(display_name, is_verified)", "id, body, moderation_status, removal_reason, removed_at, created_at, author_id, author:profiles!replies_author_id_fkey(display_name)"],
+    ["testimony", "testimonies", "id, title, body, moderation_status, removal_reason, removed_at, created_at, author_id, author:profiles!testimonies_author_id_fkey(display_name, is_verified)", "id, title, body, moderation_status, removal_reason, removed_at, created_at, author_id, author:profiles!testimonies_author_id_fkey(display_name)"],
+    ["guestbook", "guestbook_entries", "id, body, signer_name, moderation_status, removal_reason, removed_at, created_at, author_id, author:profiles!guestbook_entries_author_id_fkey(display_name, is_verified)", "id, body, signer_name, moderation_status, removal_reason, removed_at, created_at, author_id, author:profiles!guestbook_entries_author_id_fkey(display_name)"],
+    ["live_comment", "live_comments", "id, body, moderation_status, removal_reason, removed_at, created_at, author_id, author:profiles!live_comments_author_id_fkey(display_name, is_verified)", null]
   ];
-  const rows = [];
-  for (const [kind, table, columns] of tables) {
-    const { data, error } = await client.from(table).select(columns).in("moderation_status", ["hidden", "removed"]).order("created_at", { ascending: false }).limit(30);
-    if (error) throw error;
-    for (const row of data || []) rows.push({ ...row, kind });
+  const collected = [];
+  for (const [kind, table, columns, fallback] of tables) {
+    let data;
+    try {
+      data = await rows(
+        client.from(table).select(columns).in("moderation_status", ["hidden", "removed"]).order("created_at", { ascending: false }).limit(30),
+        fallback ? () => client.from(table).select(fallback).in("moderation_status", ["hidden", "removed"]).order("created_at", { ascending: false }).limit(30) : null
+      );
+    } catch (error) {
+      if (isMissingSchema(error)) continue;
+      throw error;
+    }
+    for (const row of data) collected.push({ ...row, kind });
   }
-  return rows.sort((a, b) => String(b.removed_at || b.created_at).localeCompare(String(a.removed_at || a.created_at)));
+  return collected.sort((a, b) => String(b.removed_at || b.created_at).localeCompare(String(a.removed_at || a.created_at)));
+}
+
+export async function loadAdminFlag(client, userId) {
+  assertUuid(userId);
+  const { data, error } = await client.from("moderators").select("is_admin").eq("user_id", userId).maybeSingle();
+  if (error) return false;
+  return Boolean(data?.is_admin);
+}
+
+export async function sendPrivateProposal(client, userId, payload) {
+  assertUuid(userId);
+  const { data, error } = await client.from("private_messages").insert({
+    sender_id: userId,
+    kind: "proposal",
+    category: payload.category || null,
+    subject: payload.subject,
+    body: payload.body
+  }).select("id").single();
+  if (error) throw error;
+  return data;
+}
+
+export async function replyPrivateMessage(client, userId, parentId, recipientId, body) {
+  assertUuid(userId);
+  assertUuid(parentId);
+  assertUuid(recipientId);
+  const { data, error } = await client.from("private_messages").insert({
+    sender_id: userId,
+    recipient_id: recipientId,
+    parent_id: parentId,
+    kind: "reply",
+    body
+  }).select("id").single();
+  if (error) throw error;
+  return data;
+}
+
+const PRIVATE_COLUMNS = `
+      id, sender_id, recipient_id, parent_id, kind, category, subject, body, created_at, read_at, moderation_status,
+      sender:profiles!private_messages_sender_id_fkey ( display_name, is_verified ),
+      recipient:profiles!private_messages_recipient_id_fkey ( display_name, is_verified )`;
+
+export async function loadPrivateThread(client, rootId) {
+  assertUuid(rootId);
+  const { data, error } = await client
+    .from("private_messages")
+    .select(PRIVATE_COLUMNS)
+    .or(`id.eq.${rootId},parent_id.eq.${rootId}`)
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  return data || [];
+}
+
+export async function loadAllPrivateMessages(client) {
+  const { data, error } = await client
+    .from("private_messages")
+    .select(PRIVATE_COLUMNS)
+    .order("created_at", { ascending: true })
+    .limit(400);
+  if (error) throw error;
+  return data || [];
+}
+
+export async function loadMyPrivateMessages(client, userId) {
+  assertUuid(userId);
+  const { data, error } = await client
+    .from("private_messages")
+    .select(`
+      id, sender_id, recipient_id, parent_id, kind, category, subject, body, created_at, read_at, moderation_status,
+      sender:profiles!private_messages_sender_id_fkey ( display_name, is_verified ),
+      recipient:profiles!private_messages_recipient_id_fkey ( display_name, is_verified )
+    `)
+    .or(`sender_id.eq.${userId},recipient_id.eq.${userId}`)
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  return data || [];
+}
+
+export async function loadTeamInbox(client) {
+  const { data, error } = await client
+    .from("private_messages")
+    .select(`
+      id, sender_id, recipient_id, parent_id, kind, category, subject, body, created_at, read_at, moderation_status,
+      sender:profiles!private_messages_sender_id_fkey ( display_name, is_verified )
+    `)
+    .eq("kind", "proposal")
+    .is("parent_id", null)
+    .order("created_at", { ascending: false })
+    .limit(80);
+  if (error) throw error;
+  return data || [];
+}
+
+export async function markPrivateRead(client, id) {
+  assertUuid(id);
+  const { error } = await client.from("private_messages").update({ read_at: new Date().toISOString() }).eq("id", id).is("read_at", null);
+  if (error) throw error;
+}
+
+export async function loadLiveSessions(client) {
+  const { data, error } = await client.from("live_sessions").select("id, host_id, title, youtube_id, status, created_at, started_at, ended_at").order("created_at", { ascending: false }).limit(30);
+  if (error) throw error;
+  return data || [];
+}
+
+export async function createLiveSession(client, userId, payload) {
+  assertUuid(userId);
+  const { data, error } = await client.from("live_sessions").insert({
+    host_id: userId,
+    title: payload.title,
+    youtube_id: payload.youtubeId,
+    status: payload.status
+  }).select("id").single();
+  if (error) throw error;
+  return data;
+}
+
+export async function updateLiveStatus(client, id, status) {
+  assertUuid(id);
+  const { error } = await client.from("live_sessions").update({ status }).eq("id", id);
+  if (error) throw error;
+}
+
+export async function loadLiveComments(client, liveId) {
+  assertUuid(liveId);
+  const { data, error } = await client
+    .from("live_comments")
+    .select(`
+      id, live_id, author_id, body, created_at, moderation_status,
+      author:profiles!live_comments_author_id_fkey ( display_name, is_verified )
+    `)
+    .eq("live_id", liveId)
+    .order("created_at", { ascending: true })
+    .limit(200);
+  if (error) throw error;
+  return data || [];
+}
+
+export async function sendLiveComment(client, userId, liveId, body) {
+  assertUuid(userId);
+  assertUuid(liveId);
+  const { error } = await client.from("live_comments").insert({ live_id: liveId, author_id: userId, body });
+  if (error) throw error;
+}
+
+export async function loadLiveReactionSummary(client, liveId, userId) {
+  assertUuid(liveId);
+  const [hearts, likes, mine] = await Promise.all([
+    client.from("live_reactions").select("id", { count: "exact", head: true }).eq("live_id", liveId).eq("kind", "heart"),
+    client.from("live_reactions").select("id", { count: "exact", head: true }).eq("live_id", liveId).eq("kind", "like"),
+    userId
+      ? client.from("live_reactions").select("id").eq("live_id", liveId).eq("user_id", userId).eq("kind", "like").maybeSingle()
+      : Promise.resolve({ data: null, error: null })
+  ]);
+  if (hearts.error) throw hearts.error;
+  if (likes.error) throw likes.error;
+  if (mine.error) throw mine.error;
+  return { hearts: hearts.count || 0, likes: likes.count || 0, liked: Boolean(mine.data) };
+}
+
+export async function sendHeart(client, userId, liveId) {
+  assertUuid(userId);
+  assertUuid(liveId);
+  const { error } = await client.from("live_reactions").insert({ live_id: liveId, user_id: userId, kind: "heart" });
+  if (error) throw error;
+}
+
+export async function toggleLike(client, userId, liveId, liked) {
+  assertUuid(userId);
+  assertUuid(liveId);
+  if (liked) {
+    const { error } = await client.from("live_reactions").delete().eq("live_id", liveId).eq("user_id", userId).eq("kind", "like");
+    if (error) throw error;
+    return;
+  }
+  const { error } = await client.from("live_reactions").insert({ live_id: liveId, user_id: userId, kind: "like" });
+  if (error && !/duplicate|unique|23505/i.test(`${error.message} ${error.code || ""}`)) throw error;
 }
 
 export async function deleteMyAccount(client, mode) {
