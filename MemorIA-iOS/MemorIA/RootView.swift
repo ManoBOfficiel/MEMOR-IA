@@ -24,9 +24,12 @@ struct RootView: View {
                 .padding(.bottom, 4)
         }
         .overlay(alignment: .topTrailing) {
-            MBCMenu()
-                .padding(.top, 6)
-                .padding(.trailing, 12)
+            HStack(spacing: 8) {
+                MusicToggle()
+                MBCMenu()
+            }
+            .padding(.top, 6)
+            .padding(.trailing, 12)
         }
         .overlay(alignment: .bottom) {
             if let message = app.toast {
@@ -58,6 +61,8 @@ struct RootView: View {
         }
         .task { await app.boot() }
         .onChange(of: scenePhase) { _, phase in
+            HallMusic.shared.foreground = phase == .active
+            HallMusic.shared.refresh()
             if phase == .active {
                 Task { await app.refreshRemote() }
             }
@@ -68,6 +73,15 @@ struct RootView: View {
                 app.requestedTab = nil
             }
         }
+        .onChange(of: tab) { _, _ in syncDirectMusic() }
+        .onChange(of: app.focusedLiveID) { _, _ in syncDirectMusic() }
+        .onChange(of: app.lives.count) { _, _ in syncDirectMusic() }
+    }
+
+    private func syncDirectMusic() {
+        let current = app.lives.first { $0.id == app.focusedLiveID } ?? app.lives.first
+        HallMusic.shared.live = tab == .live && current?.videoID != nil
+        HallMusic.shared.refresh()
     }
 
     private func tabView<Content: View>(for item: AppTab, @ViewBuilder content: () -> Content) -> some View {

@@ -322,7 +322,15 @@ struct CinemaMode: View {
             chrome.toggle()
             scheduleDim()
         }
-        .onAppear { scheduleDim() }
+        .onAppear {
+            scheduleDim()
+            HallMusic.shared.cinema = true
+            HallMusic.shared.refresh()
+        }
+        .onDisappear {
+            HallMusic.shared.cinema = false
+            HallMusic.shared.refresh()
+        }
         .accessibilityAddTraits(.isModal)
     }
 

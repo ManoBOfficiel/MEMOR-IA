@@ -35,6 +35,8 @@ final class VoiceCapture {
             fileURL = url
             seconds = 0
             isRecording = true
+            HallMusic.shared.souvenir = true
+            HallMusic.shared.refresh()
             loop = Task { @MainActor in
                 while !Task.isCancelled && self.isRecording && self.seconds < 600 {
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -59,6 +61,8 @@ final class VoiceCapture {
         loop = nil
         defer {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            HallMusic.shared.souvenir = false
+            HallMusic.shared.refresh()
         }
         guard let fileURL else { return nil }
         let data = try? Data(contentsOf: fileURL)
@@ -94,6 +98,8 @@ final class VoicePlayer {
             return nil
         }
         stop()
+        HallMusic.shared.souvenir = true
+        HallMusic.shared.refresh()
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
             try AVAudioSession.sharedInstance().setActive(true)
@@ -124,5 +130,7 @@ final class VoicePlayer {
         player?.stop()
         player = nil
         playingID = nil
+        HallMusic.shared.souvenir = false
+        HallMusic.shared.refresh()
     }
 }

@@ -216,10 +216,23 @@ struct AccountView: View {
                 .font(.subheadline)
                 .foregroundStyle(MemoriaTheme.muted(scheme))
             CrisisResources()
+            credits
             Text("Memor'ia \(version)")
                 .font(.footnote)
                 .foregroundStyle(MemoriaTheme.muted(scheme))
         }
+    }
+
+    private var credits: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Crédits")
+                .font(.body.weight(.bold))
+            Text("Musique de fond : Hallelujah, chœur du Messie (HWV 56) de Georg Friedrich Haendel. Enregistrement du 2 avril 1926 au Royal Albert Hall, Londres, par le Royal Choral Society et le Royal Albert Hall Orchestra, sous la direction de Malcolm Sargent (Electrola EJ 39).")
+            Text("Source : Wikimedia Commons, fichier du Public Domain Project. Licence : domaine public, droits voisins expirés, aucune restriction connue.")
+            Text("https://commons.wikimedia.org/wiki/File:PDP-CH_-_Royal_Choral_Society_-_Malcolm_Sargent_-_Messiah_-_Hallelujah_Chorus_-_Electrola-ej39-04871.flac")
+        }
+        .font(.footnote)
+        .foregroundStyle(MemoriaTheme.muted(scheme))
     }
 
     private var statusLine: String {

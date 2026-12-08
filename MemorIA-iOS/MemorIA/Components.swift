@@ -97,7 +97,7 @@ struct ScreenHeader: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, 18)
-        .padding(.trailing, 72)
+        .padding(.trailing, 124)
         .padding(.top, 8)
         .padding(.bottom, 10)
     }
