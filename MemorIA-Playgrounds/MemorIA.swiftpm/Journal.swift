@@ -68,12 +68,12 @@ final class Journal {
         try data.write(to: url, options: .atomic)
     }
 
-    static var documentsDirectory: URL {
+    nonisolated static var documentsDirectory: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
     }
 
-    static var storeURL: URL {
+    nonisolated static var storeURL: URL {
         documentsDirectory.appendingPathComponent("memoria.json")
     }
 }

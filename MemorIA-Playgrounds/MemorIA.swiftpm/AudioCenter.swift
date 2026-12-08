@@ -76,7 +76,7 @@ final class VoiceCapture {
         String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
-    private static func requestPermission() async -> Bool {
+    nonisolated private static func requestPermission() async -> Bool {
         await withCheckedContinuation { continuation in
             AVAudioApplication.requestRecordPermission { granted in
                 continuation.resume(returning: granted)
