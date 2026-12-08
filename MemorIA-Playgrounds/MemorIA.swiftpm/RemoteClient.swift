@@ -290,6 +290,25 @@ actor RemoteClient {
         throw lastError
     }
 
+    func loadIsAdmin() async -> Bool {
+        guard let session else { return false }
+        do {
+            let data = try await rest(
+                method: "GET",
+                table: "moderators",
+                query: [
+                    URLQueryItem(name: "select", value: "is_admin"),
+                    URLQueryItem(name: "user_id", value: "eq.\(session.userID)"),
+                    URLQueryItem(name: "limit", value: "1")
+                ]
+            )
+            let rows = try RemoteJSON.rows(data)
+            return RemoteJSON.flag(rows.first?["is_admin"])
+        } catch {
+            return false
+        }
+    }
+
     func loadIsModerator(profileRole: String?) async -> Bool {
         guard let session else { return profileRole == "moderator" }
         do {

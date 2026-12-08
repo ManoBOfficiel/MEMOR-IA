@@ -180,7 +180,9 @@ struct AccountView: View {
                     }
                 }
             }
-            PrivateInbox()
+            if app.isAdmin {
+                PrivateInbox()
+            }
             MemoriaButton(title: "Actualiser", kind: .secondary) { Task { await app.retry() } }
         }
     }

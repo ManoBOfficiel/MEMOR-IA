@@ -46,6 +46,7 @@ final class AppModel {
     var profile: UserProfile?
     var suspended = false
     var moderator = false
+    var admin = false
     var sharedReady = false
     var blocks: [BlockRow] = []
     var posts: [ForumPost] = []
@@ -71,6 +72,7 @@ final class AppModel {
 
     var termsOK: Bool { profile?.acceptedTerms == true }
     var isModerator: Bool { moderator }
+    var isAdmin: Bool { admin }
     var hiddenAuthorIDs: Set<String> { Set(blocks.map(\.blockedID)) }
 
     func open(_ tab: AppTab) {
@@ -108,6 +110,7 @@ final class AppModel {
             liveReady = false
             suspended = false
             moderator = false
+            admin = false
             sharedReady = false
             remoteError = false
             return
@@ -126,6 +129,7 @@ final class AppModel {
             liveReady = false
             suspended = false
             moderator = false
+            admin = false
             sharedReady = false
             remoteError = false
             return
@@ -135,6 +139,7 @@ final class AppModel {
             profile = nextProfile
             session = await client.current()
             moderator = await client.loadIsModerator(profileRole: nextProfile.role)
+            admin = await client.loadIsAdmin()
             suspended = false
             do {
                 blocks = try await client.loadBlocks()
@@ -424,7 +429,7 @@ final class AppModel {
     }
 
     func sendProposal(category: String, subject: String, body: String) async -> String? {
-        let title = French.cleanLine(subject, max: 120)
+        let title = French.cleanLine(subject, max: 140)
         let text = French.cleanText(body, max: 4000)
         let kind = French.cleanLine(category, max: 40)
         if title.isEmpty || text.isEmpty || kind.isEmpty { return "La proposition est incomplète." }
@@ -447,8 +452,12 @@ final class AppModel {
         if Safety.isBlocked(text) { showToast(blockedToast); return }
         let recipient = message.senderID
         let subject = message.subject.hasPrefix("Re:") ? message.subject : "Re: \(message.subject)"
+        guard admin else {
+            showToast("Seule l'administration peut répondre en privé.")
+            return
+        }
         do {
-            try await client.replyPrivate(parentID: message.parentID ?? message.id, recipientID: recipient, subject: French.cleanLine(subject, max: 120), body: text)
+            try await client.replyPrivate(parentID: message.parentID ?? message.id, recipientID: recipient, subject: French.cleanLine(subject, max: 140), body: text)
             await loadCommunity()
             showToast("Réponse privée envoyée. Elle reste, sans date de fin.")
         } catch RemoteFailure.schemaMissing {
@@ -497,9 +506,10 @@ final class AppModel {
     }
 
     func createLive(title: String, youtubeURL: String, status: String) async -> String? {
-        let cleanTitle = French.cleanLine(title, max: 120)
+        let cleanTitle = French.cleanLine(title, max: 140)
         let url = youtubeURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleanTitle.isEmpty || YouTubeID.parse(url) == nil { return "Indique un titre et une adresse YouTube." }
+        if cleanTitle.count < 2 || YouTubeID.parse(url) == nil { return "Indique un titre et une adresse YouTube." }
+        guard admin else { return "Seule l'administration peut publier un direct." }
         if Safety.isBlocked(cleanTitle) { return blockedToast }
         do {
             try await client.createLive(title: cleanTitle, youtubeURL: url, status: status)
@@ -532,7 +542,7 @@ final class AppModel {
 
     func postLiveComment(_ raw: String) async {
         guard let id = focusedLiveID else { return }
-        let text = French.cleanText(raw, max: 2000)
+        let text = French.cleanText(raw, max: 1000)
         if text.isEmpty { return }
         if Safety.isBlocked(text) { showToast(blockedToast); return }
         do {
@@ -548,7 +558,7 @@ final class AppModel {
     private func loadCommunity() async {
         guard session != nil else { return }
         do {
-            privateMessages = try await client.loadPrivateMessages(moderator: moderator)
+            privateMessages = try await client.loadPrivateMessages(admin: admin)
             privateReady = true
         } catch RemoteFailure.schemaMissing {
             privateMessages = []
@@ -578,6 +588,7 @@ final class AppModel {
         liveLiked = false
         suspended = false
         moderator = false
+        admin = false
         sharedReady = false
         remoteError = false
     }

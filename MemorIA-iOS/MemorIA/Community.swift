@@ -21,11 +21,15 @@ struct PrivateMessage: Identifiable, Equatable, Sendable {
 
 struct LiveSession: Identifiable, Equatable, Sendable {
     var id: String
+    var hostID: String
+    var hostName: String
+    var hostVerified: Bool
     var title: String
-    var youtubeURL: String
-    var videoID: String?
+    var youtubeID: String
     var status: String
     var createdAt: Date
+
+    var videoID: String? { YouTubeID.parse(youtubeID) }
 
     var statusLabel: String {
         switch status {
@@ -85,7 +89,7 @@ enum YouTubeID {
 
     private static func sanitize(_ value: String) -> String? {
         let id = value.split(separator: "&").first.map(String.init) ?? value
-        guard id.range(of: "^[A-Za-z0-9_-]{6,20}$", options: .regularExpression) != nil else { return nil }
+        guard id.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil else { return nil }
         return id
     }
 }
@@ -130,22 +134,20 @@ struct MemberName: View {
 }
 
 extension RemoteClient {
-    func loadPrivateMessages(moderator: Bool) async throws -> [PrivateMessage] {
+    func loadPrivateMessages(admin: Bool) async throws -> [PrivateMessage] {
         guard let session else { throw RemoteFailure.rejected("Reconnecte-toi.") }
-        let full = "id,sender_id,recipient_id,parent_id,kind,category,subject,body,created_at,read_at,moderation_status,sender:profiles!private_messages_sender_id_fkey(display_name,is_verified)"
-        let named = full.replacingOccurrences(of: ",is_verified", with: "")
-        let plain = "id,sender_id,recipient_id,parent_id,kind,category,subject,body,created_at,read_at,moderation_status"
+        let full = "id,sender_id,recipient_id,parent_id,kind,category,subject,body,created_at,read_at,moderation_status,removed_by,removed_at,removal_reason,sender:profiles!private_messages_sender_id_fkey(display_name,is_verified)"
         var extra = [
             URLQueryItem(name: "order", value: "created_at.asc"),
             URLQueryItem(name: "limit", value: "200")
         ]
-        if !moderator {
+        if !admin {
             extra.append(URLQueryItem(name: "or", value: "(sender_id.eq.\(session.userID),recipient_id.eq.\(session.userID))"))
         }
-        let rows = try await rowsTrying(table: "private_messages", selects: [full, named, plain], extra: extra)
+        let rows = try await rowsTrying(table: "private_messages", selects: [full], extra: extra)
         let mine = session.userID
         return rows.compactMap(PrivateMessage.init(row:)).filter { message in
-            moderator || message.senderID == mine || message.recipientID == mine
+            admin || message.senderID == mine || message.recipientID == mine
         }
     }
 
@@ -199,9 +201,7 @@ extension RemoteClient {
         let rows = try await rowsTrying(
             table: "live_sessions",
             selects: [
-                "id,title,youtube_url,youtube_video_id,status,created_at",
-                "id,title,youtube_url,status,created_at",
-                "id,title,youtube_video_id,status,created_at"
+                "id,host_id,title,youtube_id,status,created_at,updated_at,started_at,ended_at,host:profiles!live_sessions_host_id_fkey(display_name,is_verified)"
             ],
             extra: [
                 URLQueryItem(name: "order", value: "created_at.desc"),
@@ -213,34 +213,26 @@ extension RemoteClient {
 
     func createLive(title: String, youtubeURL: String, status: String) async throws {
         guard let session else { throw RemoteFailure.rejected("Reconnecte-toi.") }
-        let videoID = YouTubeID.parse(youtubeURL) ?? ""
-        let payloads: [[String: Any]] = [
-            ["title": title, "youtube_url": youtubeURL, "youtube_video_id": videoID, "status": status, "created_by": session.userID],
-            ["title": title, "youtube_url": youtubeURL, "youtube_video_id": videoID, "status": status],
-            ["title": title, "youtube_url": youtubeURL, "status": status],
-            ["title": title, "youtube_video_id": videoID, "status": status]
-        ]
-        var last: Error = RemoteFailure.schemaMissing
-        for payload in payloads {
-            do {
-                _ = try await rest(method: "POST", table: "live_sessions", body: payload, prefer: "return=minimal")
-                return
-            } catch {
-                last = error
-                if case RemoteFailure.schemaMissing = error { continue }
-                if case RemoteFailure.rejected = error { continue }
-                throw error
-            }
+        guard let videoID = YouTubeID.parse(youtubeURL) else {
+            throw RemoteFailure.rejected("Indique une adresse YouTube valide.")
         }
-        throw last
+        _ = try await rest(
+            method: "POST",
+            table: "live_sessions",
+            body: [
+                "host_id": session.userID,
+                "title": title,
+                "youtube_id": videoID,
+                "status": status
+            ],
+            prefer: "return=minimal"
+        )
     }
 
     func loadLiveComments(sessionID: String) async throws -> [LiveComment] {
-        let full = "id,live_session_id,author_id,body,moderation_status,created_at,author:profiles!live_comments_author_id_fkey(display_name,is_verified)"
-        let named = full.replacingOccurrences(of: ",is_verified", with: "")
-        let plain = "id,live_session_id,author_id,body,moderation_status,created_at"
-        let rows = try await rowsTrying(table: "live_comments", selects: [full, named, plain], extra: [
-            URLQueryItem(name: "live_session_id", value: "eq.\(sessionID)"),
+        let full = "id,live_id,author_id,body,created_at,updated_at,moderation_status,removed_by,removed_at,removal_reason,author:profiles!live_comments_author_id_fkey(display_name,is_verified)"
+        let rows = try await rowsTrying(table: "live_comments", selects: [full], extra: [
+            URLQueryItem(name: "live_id", value: "eq.\(sessionID)"),
             URLQueryItem(name: "order", value: "created_at.asc"),
             URLQueryItem(name: "limit", value: "300")
         ])
@@ -253,7 +245,7 @@ extension RemoteClient {
             method: "POST",
             table: "live_comments",
             body: [
-                "live_session_id": sessionID,
+                "live_id": sessionID,
                 "author_id": session.userID,
                 "body": body,
                 "moderation_status": "visible"
@@ -268,7 +260,7 @@ extension RemoteClient {
             method: "POST",
             table: "live_reactions",
             body: [
-                "live_session_id": sessionID,
+                "live_id": sessionID,
                 "user_id": session.userID,
                 "kind": "heart"
             ],
@@ -278,7 +270,7 @@ extension RemoteClient {
 
     func heartCount(sessionID: String) async throws -> Int {
         let rows = try await rowsTrying(table: "live_reactions", selects: ["id"], extra: [
-            URLQueryItem(name: "live_session_id", value: "eq.\(sessionID)"),
+            URLQueryItem(name: "live_id", value: "eq.\(sessionID)"),
             URLQueryItem(name: "kind", value: "eq.heart"),
             URLQueryItem(name: "limit", value: "1000")
         ])
@@ -288,7 +280,7 @@ extension RemoteClient {
     func isLiked(sessionID: String) async throws -> Bool {
         guard let session else { return false }
         let rows = try await rowsTrying(table: "live_reactions", selects: ["id"], extra: [
-            URLQueryItem(name: "live_session_id", value: "eq.\(sessionID)"),
+            URLQueryItem(name: "live_id", value: "eq.\(sessionID)"),
             URLQueryItem(name: "user_id", value: "eq.\(session.userID)"),
             URLQueryItem(name: "kind", value: "eq.like"),
             URLQueryItem(name: "limit", value: "1")
@@ -299,7 +291,7 @@ extension RemoteClient {
     func toggleLike(sessionID: String) async throws -> Bool {
         guard let session else { throw RemoteFailure.rejected("Reconnecte-toi.") }
         let existing = try await rowsTrying(table: "live_reactions", selects: ["id"], extra: [
-            URLQueryItem(name: "live_session_id", value: "eq.\(sessionID)"),
+            URLQueryItem(name: "live_id", value: "eq.\(sessionID)"),
             URLQueryItem(name: "user_id", value: "eq.\(session.userID)"),
             URLQueryItem(name: "kind", value: "eq.like"),
             URLQueryItem(name: "limit", value: "1")
@@ -317,7 +309,7 @@ extension RemoteClient {
             method: "POST",
             table: "live_reactions",
             body: [
-                "live_session_id": sessionID,
+                "live_id": sessionID,
                 "user_id": session.userID,
                 "kind": "like"
             ],
@@ -354,12 +346,13 @@ extension LiveSession {
         guard let id = row["id"] as? String,
               let title = row["title"] as? String,
               let created = APIDate.parse(row["created_at"] as? String) else { return nil }
-        let url = row["youtube_url"] as? String ?? ""
-        let stored = row["youtube_video_id"] as? String
+        let youtube = row["youtube_id"] as? String ?? ""
         self.id = id
+        self.hostID = row["host_id"] as? String ?? ""
+        self.hostName = RemoteJSON.displayName(row["host"]) ?? "Membre"
+        self.hostVerified = RemoteJSON.flag(RemoteJSON.verifiedValue(row["host"]))
         self.title = title
-        self.youtubeURL = url
-        self.videoID = YouTubeID.parse(stored ?? "") ?? YouTubeID.parse(url)
+        self.youtubeID = youtube
         self.status = row["status"] as? String ?? "scheduled"
         self.createdAt = created
     }
@@ -368,7 +361,7 @@ extension LiveSession {
 extension LiveComment {
     init?(row: [String: Any]) {
         guard let id = row["id"] as? String,
-              let sessionID = row["live_session_id"] as? String,
+              let sessionID = row["live_id"] as? String,
               let authorID = row["author_id"] as? String,
               let body = row["body"] as? String,
               let created = APIDate.parse(row["created_at"] as? String) else { return nil }
@@ -383,7 +376,7 @@ extension LiveComment {
     }
 }
 
-private let proposalCategories = ["Idée", "Question", "Témoignage confidentiel", "Autre"]
+private let proposalCategories = ["Idée", "Question", "Soutien", "Autre"]
 private let liveStatuses = [("scheduled", "Annoncé"), ("live", "En direct"), ("ended", "Replay")]
 
 struct PrivateDesk: View {
@@ -544,7 +537,7 @@ struct LiveSpaceView: View {
                         .foregroundStyle(MemoriaTheme.muted(scheme))
                 }
             } else {
-                if app.isModerator { creator }
+                if app.isAdmin { creator }
                 if app.lives.isEmpty {
                     Card(centered: true) {
                         EmptyMark()
@@ -621,6 +614,7 @@ struct LiveSpaceView: View {
     private func stage(_ session: LiveSession) -> some View {
         Card {
             Text(session.title).font(.system(size: 22, weight: .semibold, design: .serif))
+            MemberName(name: session.hostName, verified: session.hostVerified, font: .subheadline)
             Text(session.statusLabel)
                 .font(.subheadline)
                 .foregroundStyle(MemoriaTheme.muted(scheme))
