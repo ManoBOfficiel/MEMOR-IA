@@ -15,6 +15,7 @@ struct RootView: View {
             tabView(for: .chat) { ChatView() }
             tabView(for: .forum) { ForumView() }
             tabView(for: .live) { LiveSpaceView() }
+            tabView(for: .cinema) { CinemaView() }
             tabView(for: .account) { AccountView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 8) {
@@ -84,7 +85,7 @@ struct TabBar: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(AppTab.allCases) { item in
+            ForEach(AppTab.allCases.filter { $0 != .cinema }) { item in
                 Button {
                     selection = item
                 } label: {

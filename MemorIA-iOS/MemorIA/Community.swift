@@ -83,7 +83,10 @@ enum YouTubeID {
         components.scheme = "https"
         components.host = "www.youtube-nocookie.com"
         components.path = "/embed/\(id)"
-        components.queryItems = [URLQueryItem(name: "playsinline", value: "1")]
+        components.queryItems = [
+            URLQueryItem(name: "playsinline", value: "1"),
+            URLQueryItem(name: "fs", value: "1")
+        ]
         return components.url
     }
 

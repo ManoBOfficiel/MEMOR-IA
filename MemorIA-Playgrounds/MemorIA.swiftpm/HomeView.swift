@@ -32,6 +32,26 @@ struct HomeView: View {
                     tab = .chat
                 }
             }
+            Button {
+                tab = .cinema
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Cinéma")
+                        .font(.system(size: 13, weight: .bold))
+                        .tracking(1.4)
+                        .textCase(.uppercase)
+                    Text("Films sur Dieu et Jésus-Christ")
+                        .font(.system(size: 22, weight: .semibold, design: .serif))
+                    Text("Regarder, avec le mode cinéma.")
+                        .font(.subheadline)
+                }
+                .foregroundStyle(MemoriaTheme.accentInk(scheme))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(18)
+                .background(MemoriaTheme.accent(scheme), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cinéma, films sur Dieu et Jésus-Christ")
             VStack(alignment: .leading, spacing: 12) {
                 SectionHeading(title: "Proches", actionTitle: "Ajouter") {
                     app.requestNewPerson = true

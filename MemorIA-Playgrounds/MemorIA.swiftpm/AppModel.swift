@@ -8,6 +8,7 @@ enum AppTab: String, CaseIterable, Identifiable {
     case chat
     case forum
     case live
+    case cinema
     case account
 
     var id: String { rawValue }
@@ -20,6 +21,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .chat: "IA"
         case .forum: "Forum"
         case .live: "Direct"
+        case .cinema: "Cinéma"
         case .account: "Compte"
         }
     }
@@ -32,6 +34,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .chat: "bubble.left"
         case .forum: "bubble.left.and.bubble.right"
         case .live: "video"
+        case .cinema: "film"
         case .account: "person"
         }
     }
@@ -59,6 +62,8 @@ final class AppModel {
     var liveComments: [LiveComment] = []
     var liveHeartCount = 0
     var liveLiked = false
+    var films: [CinemaFilm] = []
+    var cinemaReady = false
     var remoteError = false
     var chatPending = false
     var toast: String?
@@ -107,6 +112,8 @@ final class AppModel {
             privateReady = false
             lives = []
             liveReady = false
+            films = []
+            cinemaReady = false
             suspended = false
             moderator = false
             admin = false
@@ -131,6 +138,7 @@ final class AppModel {
             admin = false
             sharedReady = false
             remoteError = false
+            await loadCinema()
             return
         }
         do {
@@ -163,6 +171,7 @@ final class AppModel {
                 sharedReady = false
             }
             await loadCommunity()
+            await loadCinema()
             remoteError = false
         } catch {
             session = await client.current()
@@ -568,6 +577,73 @@ final class AppModel {
         await refreshLiveList()
     }
 
+    func loadCinema() async {
+        do {
+            films = try await client.loadCinemaFilms(admin: admin && session != nil)
+            cinemaReady = true
+        } catch RemoteFailure.schemaMissing {
+            films = []
+            cinemaReady = false
+        } catch {
+            cinemaReady = false
+        }
+    }
+
+    func saveFilm(id: String?, title: String, summary: String, link: String, category: String, published: Bool, position: Int?) async -> String? {
+        let cleanTitle = French.cleanLine(title, max: 140)
+        let text = French.cleanText(summary, max: 2000)
+        guard let youtubeID = YouTubeID.parse(link) else { return "Indique une adresse YouTube." }
+        if cleanTitle.count < 2 { return "Indique un titre." }
+        if CinemaCategory(rawValue: category) == nil { return "Choisis une catégorie." }
+        if Safety.isBlocked(cleanTitle) || Safety.isBlocked(text) { return blockedToast }
+        let slot = position ?? (films.map(\.position).max() ?? -1) + 1
+        do {
+            try await client.saveCinemaFilm(id: id, title: cleanTitle, summary: text, youtubeID: youtubeID, category: category, isPublished: published, position: slot)
+            await loadCinema()
+            showToast(id == nil ? "Film ajouté." : "Film enregistré.")
+            return nil
+        } catch RemoteFailure.schemaMissing {
+            return "Le cinéma arrive bientôt."
+        } catch {
+            return (error as? RemoteFailure)?.french(auth: false) ?? "L'enregistrement n'a pas abouti."
+        }
+    }
+
+    func setFilmPublished(_ film: CinemaFilm, published: Bool) async {
+        do {
+            try await client.setCinemaPublished(film.id, published: published)
+            await loadCinema()
+        } catch {
+            showToast("Le film n'a pas pu être modifié.")
+        }
+    }
+
+    func deleteFilm(_ film: CinemaFilm) async {
+        do {
+            try await client.deleteCinemaFilm(film.id)
+            await loadCinema()
+            showToast("Film supprimé.")
+        } catch {
+            showToast("Le film n'a pas pu être supprimé.")
+        }
+    }
+
+    func moveFilm(_ film: CinemaFilm, up: Bool) async {
+        var ordered = films.sorted { $0.position < $1.position }
+        guard let index = ordered.firstIndex(where: { $0.id == film.id }) else { return }
+        let target = up ? index - 1 : index + 1
+        guard ordered.indices.contains(target) else { return }
+        ordered.swapAt(index, target)
+        do {
+            for (slot, item) in ordered.enumerated() {
+                try await client.setCinemaPosition(item.id, position: slot)
+            }
+            await loadCinema()
+        } catch {
+            showToast("L'ordre n'a pas pu être enregistré.")
+        }
+    }
+
     private var blockedToast: String { "Message supprimé automatiquement : contenu interdit." }
 
     private func clearAccountState() {
@@ -585,6 +661,7 @@ final class AppModel {
         liveComments = []
         liveHeartCount = 0
         liveLiked = false
+        films = films.filter(\.isPublished)
         suspended = false
         moderator = false
         admin = false

@@ -547,14 +547,15 @@ actor RemoteClient {
         }
     }
 
-    func rowsTrying(table: String, selects: [String], extra: [URLQueryItem]) async throws -> [[String: Any]] {
+    func rowsTrying(table: String, selects: [String], extra: [URLQueryItem], anon: Bool = false) async throws -> [[String: Any]] {
         var last: Error = RemoteFailure.schemaMissing
         for select in selects {
             do {
                 let data = try await rest(
                     method: "GET",
                     table: table,
-                    query: [URLQueryItem(name: "select", value: select)] + extra
+                    query: [URLQueryItem(name: "select", value: select)] + extra,
+                    anon: anon
                 )
                 return try RemoteJSON.rows(data)
             } catch {
@@ -572,9 +573,15 @@ actor RemoteClient {
         table: String,
         query: [URLQueryItem] = [],
         body: Any? = nil,
-        prefer: String? = nil
+        prefer: String? = nil,
+        anon: Bool = false
     ) async throws -> Data {
-        let token = try await accessToken()
+        let token: String?
+        if anon && session == nil {
+            token = nil
+        } else {
+            token = try await accessToken()
+        }
         let (data, status) = try await call(
             method: method,
             path: "/rest/v1/\(table)",
