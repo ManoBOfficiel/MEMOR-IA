@@ -9,6 +9,7 @@ import {
   loadBlocks,
   loadAdminFlag,
   loadAllPrivateMessages,
+  loadCinemaFilms,
   loadForum,
   loadGuestbookEntries,
   loadLiveComments,
@@ -21,6 +22,10 @@ import {
   deleteMyAccount,
   publishGuestbook,
   createLiveSession,
+  deleteCinemaFilm,
+  saveCinemaFilm,
+  saveCinemaOrder,
+  setCinemaPublished,
   replyPrivateMessage,
   sendHeart,
   sendLiveComment,
@@ -77,6 +82,8 @@ const ICONS = {
   chat: '<path d="M6 16.5 4 20l4.2-1.6A8 8 0 1 0 6 16.5z"/>',
   forum: '<path d="M5 7h14v8H8l-3 3z"/><path d="M8 11h8M8 14h5"/>',
   live: '<circle cx="12" cy="12" r="2.2"/><path d="M8.2 8.2a5.4 5.4 0 0 0 0 7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6"/>',
+  film: '<rect x="3.5" y="6" width="17" height="12" rx="2"/><path d="M8 6v12M16 6v12M3.5 10h17M3.5 14h17"/>',
+  moon: '<path d="M16 15.2A6.4 6.4 0 0 1 8.8 8 6.2 6.2 0 1 0 16 15.2z"/>',
   user: '<circle cx="12" cy="8" r="3"/><path d="M5.5 19c1.2-2.6 3.4-4 6.5-4s5.3 1.4 6.5 4"/>',
   quote: '<path d="M7 4.5h10v15l-5-3-5 3z"/>',
   back: '<path d="M14.5 5 7.5 12l7 7"/>'
@@ -95,6 +102,11 @@ const state = {
   testimonyFilter: "all",
   testimonyRemote: "",
   liveRemote: "",
+  cinemaRemote: "",
+  cinemaFilter: "all",
+  cinemaId: null,
+  cinemaEditId: null,
+  cinemaMode: false,
   privateRemote: "",
   isAdmin: false,
   liveId: null,
@@ -116,6 +128,25 @@ let liveSummary = { hearts: 0, likes: 0, liked: false };
 let privateMessages = [];
 let teamInbox = [];
 let liveChannel = null;
+let cinemaFilms = [];
+let cinemaUsingFallback = true;
+
+const CINEMA_CATEGORIES = [
+  ["jesus", "Jésus-Christ"],
+  ["dieu", "Dieu"],
+  ["bible", "Bible"],
+  ["temoignage", "Témoignages"]
+];
+
+const CINEMA_FALLBACK = [
+  { id: "local-FReVxyoucNU", title: "Le film sur Jésus", description: "Film officiel complet JÉSUS, publié par Jesus Film Project. L'histoire de Jésus selon l'Évangile de Luc.", youtube_id: "FReVxyoucNU", category: "jesus", language: "fr", position: 0, is_published: true },
+  { id: "local-L0-8nUbfW5w", title: "Les Évangiles", description: "Animation officielle de BibleProject en français : les quatre récits de la vie de Jésus.", youtube_id: "L0-8nUbfW5w", category: "jesus", language: "fr", position: 1, is_published: true },
+  { id: "local-wOJY7gRBkNU", title: "Matthieu 1-13", description: "Panorama officiel de BibleProject en français sur la première moitié de l'Évangile selon Matthieu.", youtube_id: "wOJY7gRBkNU", category: "jesus", language: "fr", position: 2, is_published: true },
+  { id: "local-tPxYu0ZPsjs", title: "Dieu", description: "Animation officielle de BibleProject en français sur l'identité de Dieu dans le récit biblique.", youtube_id: "tPxYu0ZPsjs", category: "dieu", language: "fr", position: 3, is_published: true },
+  { id: "local-r4A91QVsUlI", title: "Le caractère de Dieu", description: "Animation officielle de BibleProject en français, à partir du portrait de Dieu en Exode 34.", youtube_id: "r4A91QVsUlI", category: "dieu", language: "fr", position: 4, is_published: true },
+  { id: "local-pYYIYRhlVoI", title: "La Bible, qu'est-ce que c'est ?", description: "Animation officielle de BibleProject en français : la Bible comme une seule histoire qui mène à Jésus.", youtube_id: "pYYIYRhlVoI", category: "bible", language: "fr", position: 5, is_published: true }
+];
+cinemaFilms = CINEMA_FALLBACK;
 let sessionUser = null;
 let profile = null;
 let supabase = null;
@@ -335,6 +366,18 @@ function currentLive() {
   return liveSessions.find((item) => item.id === state.liveId) || null;
 }
 
+function currentFilm() {
+  return cinemaFilms.find((item) => item.id === state.cinemaId) || null;
+}
+
+function cinemaCategoryLabel(category) {
+  return CINEMA_CATEGORIES.find(([id]) => id === category)?.[1] || "Film";
+}
+
+function orderedCinemaFilms() {
+  return [...cinemaFilms].sort((a, b) => (a.position - b.position) || String(a.created_at || "").localeCompare(String(b.created_at || "")));
+}
+
 function youtubeIdFrom(input) {
   const value = String(input || "").trim();
   if (/^[A-Za-z0-9_-]{11}$/.test(value)) return value;
@@ -369,6 +412,8 @@ function screenMeta() {
     case "private-mail": return { title: "Mes messages privés", eyebrow: "Confidentiel", back: "forum", tab: "forum" };
     case "live": return { title: "En direct", eyebrow: "Manuel Balverde", back: null, tab: "live" };
     case "live-room": return { title: currentLive()?.title || "En direct", eyebrow: "Manuel Balverde", back: "live", tab: "live" };
+    case "cinema": return { title: "Cinéma", eyebrow: "Films", back: null, tab: "cinema" };
+    case "cinema-room": return { title: state.cinemaMode ? "Mode cinéma" : (currentFilm()?.title || "Film"), eyebrow: "Cinéma", back: state.cinemaMode ? null : "cinema", tab: "cinema" };
     case "moderation": return { title: "Modération", eyebrow: "Réservé", back: "account", tab: "account" };
     case "account": return { title: "Compte", eyebrow: "Memor'ia", back: null, tab: "account" };
     default: return { title: "Accueil", eyebrow: "Memor'ia", back: null, tab: "home" };
@@ -381,6 +426,9 @@ function updateChrome() {
   document.getElementById("eyebrow").textContent = meta.eyebrow;
   document.title = state.screen === "home" ? "Memor'ia" : `${meta.title} · Memor'ia`;
   document.getElementById("back-button").hidden = !meta.back;
+  document.body.classList.toggle("cinema-mode", state.screen === "cinema-room" && state.cinemaMode);
+  syncMusic();
+  syncMbcMenu();
   document.querySelectorAll(".tab").forEach((button) => {
     const on = button.dataset.screen === meta.tab;
     button.classList.toggle("active", on);
@@ -404,6 +452,7 @@ function renderTabs() {
     ["chat", "chat", "IA"],
     ["forum", "forum", "Forum"],
     ["live", "live", "Direct"],
+    ["cinema", "film", "Cinéma"],
     ["account", "user", "Compte"]
   ];
   nav.replaceChildren(...tabs.map(([id, glyph, label]) => h("button", { type: "button", class: "tab", dataset: { screen: id } }, [
@@ -529,6 +578,8 @@ function renderScreen() {
     case "private-mail": return renderPrivateMail();
     case "live": return renderLive();
     case "live-room": return renderLiveRoom();
+    case "cinema": return renderCinema();
+    case "cinema-room": return renderCinemaRoom();
     case "moderation": return renderModeration();
     case "account": return renderAccount();
     default: return renderHome();
@@ -1209,6 +1260,7 @@ function paintAudioPanel() {
   if (!panel) return;
   const story = state.editId ? library.testimonies.find((item) => item.id === state.editId) : null;
   panel.replaceChildren(...audioPanelNodes(story));
+  syncMusic();
 }
 
 function setTestimonyAudio(blob, type) {
@@ -1227,6 +1279,7 @@ function finishRecording(discard) {
   window.clearTimeout(recordLimitTimer);
   window.clearInterval(recordTick);
   testimonyDraft.recording = false;
+  syncMusic();
   const recorder = mediaRecorder;
   mediaRecorder = null;
   if (recorder && recorder.state !== "inactive") {
@@ -1277,6 +1330,7 @@ async function startRecording() {
     mediaRecorder.start();
     testimonyDraft.recording = true;
     paintAudioPanel();
+    syncMusic();
     recordLimitTimer = window.setTimeout(() => finishRecording(false), 180000);
     recordTick = window.setInterval(() => {
       const node = document.getElementById("audio-status");
@@ -1847,6 +1901,103 @@ function floatHeart() {
   window.setTimeout(() => heart.remove(), 1200);
 }
 
+function renderCinema() {
+  const films = orderedCinemaFilms().filter((film) => state.cinemaFilter === "all" || film.category === state.cinemaFilter);
+  const editing = cinemaFilms.find((film) => film.id === state.cinemaEditId) || null;
+  return stack([
+    h("article", { class: "card stack" }, [
+      h("p", { text: "Des films et des vidéos sur Dieu et Jésus-Christ, publiés par leurs ayants droit. Tu peux les regarder au calme, dans le noir." }),
+      state.cinemaRemote === "schema" ? h("p", { class: "meta", text: "La liste officielle est déjà là. L'ajout depuis le serveur s'ouvrira après la mise à jour." }) : null,
+      state.cinemaRemote === "offline" ? h("p", { class: "meta", text: "Le serveur n'a pas répondu. Ces films officiels restent disponibles." }) : null
+    ]),
+    h("div", { class: "chips" }, [
+      h("button", { type: "button", class: "chip", "aria-pressed": state.cinemaFilter === "all" ? "true" : "false", dataset: { action: "cinema-filter", value: "all" }, text: "Tout" }),
+      ...CINEMA_CATEGORIES.map(([id, label]) => h("button", {
+        type: "button",
+        class: "chip",
+        "aria-pressed": state.cinemaFilter === id ? "true" : "false",
+        dataset: { action: "cinema-filter", value: id },
+        text: label
+      }))
+    ]),
+    isAdmin() && !cinemaUsingFallback ? cinemaFilmForm(editing) : null,
+    films.length ? films.map((film) => filmCard(film)) : h("article", { class: "card" }, [h("p", { text: "Aucun film dans cette catégorie pour le moment." })])
+  ]);
+}
+
+function filmCard(film) {
+  const ordered = orderedCinemaFilms();
+  const index = ordered.findIndex((item) => item.id === film.id);
+  return h("article", { class: "card film-card stack" }, [
+    h("button", { type: "button", class: "film-open", dataset: { action: "open-film", id: film.id } }, [
+      h("img", { src: `https://i.ytimg.com/vi/${film.youtube_id}/hqdefault.jpg`, alt: "", loading: "lazy" }),
+      h("span", { class: "film-title", text: film.title })
+    ]),
+    h("div", { class: "post-head" }, [
+      h("span", { class: "badge", text: cinemaCategoryLabel(film.category) }),
+      film.is_published ? null : h("span", { class: "badge", text: "Masqué" })
+    ]),
+    film.description ? h("p", { text: film.description }) : null,
+    isAdmin() && !cinemaUsingFallback ? h("div", { class: "row-actions" }, [
+      h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "edit-film", id: film.id }, text: "Modifier" }),
+      h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "publish-film", id: film.id }, text: film.is_published ? "Masquer" : "Publier" }),
+      h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "move-film", id: film.id, direction: "-1" }, disabled: index <= 0, text: "Monter" }),
+      h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "move-film", id: film.id, direction: "1" }, disabled: index === ordered.length - 1, text: "Descendre" }),
+      h("button", { type: "button", class: "btn btn-danger", dataset: { action: "delete-film", id: film.id }, text: "Supprimer" })
+    ]) : null
+  ]);
+}
+
+function cinemaFilmForm(editing) {
+  return h("form", { class: "card stack", dataset: { action: "save-film", id: editing?.id || "" } }, [
+    h("h2", { text: editing ? "Modifier le film" : "Ajouter un film" }),
+    h("p", { class: "meta", text: "Colle le lien YouTube d'une vidéo officielle, publiée par son ayant droit." }),
+    field("Titre", h("input", { name: "title", type: "text", required: "required", maxlength: "140", value: editing?.title || "" })),
+    field("Description", h("textarea", { name: "description", rows: "3", maxlength: "1000", value: editing?.description || "" })),
+    field("Catégorie", h("select", { name: "category" }, CINEMA_CATEGORIES.map(([id, label]) => h("option", {
+      value: id,
+      text: label,
+      selected: (editing?.category || "jesus") === id
+    })))),
+    field("Lien YouTube", h("input", { name: "youtube", type: "text", required: editing ? null : "required", placeholder: "https://www.youtube.com/watch?v=…", value: editing?.youtube_id || "" })),
+    h("p", { class: "form-error", role: "alert" }),
+    h("div", { class: "row-actions" }, [
+      h("button", { type: "submit", class: "btn btn-primary", text: editing ? "Enregistrer" : "Ajouter le film" }),
+      editing ? h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "cancel-film-edit" }, text: "Annuler" }) : null
+    ])
+  ]);
+}
+
+function renderCinemaRoom() {
+  const film = currentFilm();
+  if (!film) return stack([h("article", { class: "card" }, [h("p", { text: "Ce film n'est plus affiché." })])]);
+  return stack([
+    h("article", { class: state.cinemaMode ? "cinema-stage stack" : "card stack" }, [
+      state.cinemaMode ? null : h("div", { class: "post-head" }, [
+        h("h2", { text: film.title }),
+        h("span", { class: "badge", text: cinemaCategoryLabel(film.category) })
+      ]),
+      h("div", { class: "player" }, [
+        h("iframe", {
+          src: `https://www.youtube-nocookie.com/embed/${film.youtube_id}?rel=0`,
+          title: film.title,
+          allow: "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen",
+          allowfullscreen: "true",
+          loading: "lazy"
+        })
+      ]),
+      h("div", { class: "row-actions" }, [
+        h("button", { type: "button", class: "btn btn-primary", dataset: { action: "cinema-mode" } }, [
+          icon("moon"),
+          h("span", { text: state.cinemaMode ? "Quitter le mode cinéma" : "Mode cinéma" })
+        ]),
+        h("button", { type: "button", class: "btn btn-secondary", dataset: { action: "cinema-fullscreen" }, text: "Plein écran" })
+      ]),
+      !state.cinemaMode && film.description ? h("p", { text: film.description }) : null
+    ])
+  ]);
+}
+
 function renderForum() {
   if (state.configStatus !== "ok") return stack([closedCard("forum")]);
   if (!supabase) return stack([serverProblemCard()]);
@@ -2007,7 +2158,22 @@ function renderAccount() {
     }
   }
   nodes.push(h("p", { class: "hint", text: "Les proches et les souvenirs restent sur cet appareil, sans effacement automatique. Les messages publiés, eux, restent sur le serveur sans date de fin, sauf si tu les supprimes ou si un modérateur retire un contenu signalé." }));
+  nodes.push(creditsCard());
   return stack(nodes);
+}
+
+function creditsCard() {
+  return h("article", { class: "card stack" }, [
+    h("h2", { text: "Crédits" }),
+    h("p", { text: "Musique de fond : Hallelujah, chœur du Messie (HWV 56) de Georg Friedrich Haendel. Enregistrement du 2 avril 1926 au Royal Albert Hall, Londres, par le Royal Choral Society et le Royal Albert Hall Orchestra, sous la direction de Malcolm Sargent (Electrola EJ 39)." }),
+    h("p", { class: "meta", text: "Source : Wikimedia Commons, fichier du Public Domain Project. Licence : domaine public, droits voisins expirés, aucune restriction connue." }),
+    h("a", {
+      href: "https://commons.wikimedia.org/wiki/File:PDP-CH_-_Royal_Choral_Society_-_Malcolm_Sargent_-_Messiah_-_Hallelujah_Chorus_-_Electrola-ej39-04871.flac",
+      target: "_blank",
+      rel: "noopener noreferrer",
+      text: "Source : Wikimedia Commons"
+    })
+  ]);
 }
 
 function authCard() {
@@ -2131,13 +2297,88 @@ function clearDraftsIfLeaving(next) {
   if (state.screen === "testimony-form" && next !== "testimony-form") prepareTestimonyDraft();
 }
 
+const SHARE_APP = {
+  title: "MEMOR'IA",
+  text: "Découvre MEMOR'IA",
+  url: "https://manobofficiel.github.io/MEMOR-IA/"
+};
+
+function mbcOpen() {
+  return document.getElementById("mbc-button")?.getAttribute("aria-expanded") === "true";
+}
+
+function syncMbcMenu() {
+  const menu = document.getElementById("mbc-menu");
+  if (!menu) return;
+  const loggedIn = Boolean(sessionUser);
+  const focused = document.activeElement?.dataset?.action || "";
+  menu.replaceChildren(
+    h("button", { type: "button", class: "mbc-item", role: "menuitem", dataset: { action: "mbc-account" } }, [
+      h("span", { text: loggedIn ? "Mon compte" : "Se connecter" }),
+      loggedIn && profile?.is_verified ? verifiedMark() : null
+    ]),
+    h("button", { type: "button", class: "mbc-item", role: "menuitem", dataset: { action: "mbc-share" }, text: "Partager l'application" })
+  );
+  if (mbcOpen() && focused) menu.querySelector(`[data-action="${focused}"]`)?.focus();
+}
+
+function setMbcOpen(open, restoreFocus) {
+  const button = document.getElementById("mbc-button");
+  const menu = document.getElementById("mbc-menu");
+  if (!button || !menu) return;
+  if (open) syncMbcMenu();
+  button.setAttribute("aria-expanded", open ? "true" : "false");
+  menu.hidden = !open;
+  if (open) menu.querySelector("[role='menuitem']")?.focus();
+  else if (restoreFocus) button.focus();
+}
+
+function closeMbcMenu(restoreFocus) {
+  if (!mbcOpen()) return;
+  setMbcOpen(false, restoreFocus);
+}
+
+async function copyAppLink(url) {
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(url);
+    else throw new Error("clipboard");
+  } catch {
+    const field = document.createElement("textarea");
+    field.value = url;
+    field.setAttribute("readonly", "");
+    field.style.position = "fixed";
+    field.style.left = "-9999px";
+    document.body.append(field);
+    field.select();
+    document.execCommand("copy");
+    field.remove();
+  }
+  toast("Lien copié");
+}
+
+async function shareApp() {
+  closeMbcMenu(false);
+  if (typeof navigator.share === "function") {
+    try {
+      await navigator.share(SHARE_APP);
+      return;
+    } catch (error) {
+      if (error?.name === "AbortError") return;
+    }
+  }
+  await copyAppLink(SHARE_APP.url);
+}
+
 async function show(screen, extra = {}) {
+  closeMbcMenu(false);
   clearDraftsIfLeaving(screen);
   if (Object.prototype.hasOwnProperty.call(extra, "personId") && extra.personId !== state.personId) {
     state.guestEditId = null;
   }
   state.screen = screen;
   if (extra.liveId) state.liveId = extra.liveId;
+  if (extra.cinemaId) state.cinemaId = extra.cinemaId;
+  if (screen !== "cinema-room") state.cinemaMode = false;
   if (screen !== "live-room") stopLiveChannel();
   if (Object.prototype.hasOwnProperty.call(extra, "personId")) state.personId = extra.personId;
   if (Object.prototype.hasOwnProperty.call(extra, "editId")) state.editId = extra.editId;
@@ -2381,6 +2622,26 @@ async function refreshPublic() {
     state.liveRemote = isMissingSchema(error) ? "schema" : "offline";
   }
   if (state.screen === "live-room" && state.liveId) await refreshLiveRoom(false);
+  await refreshCinema();
+}
+
+async function refreshCinema() {
+  if (!supabase || state.configStatus !== "ok") {
+    cinemaFilms = CINEMA_FALLBACK;
+    cinemaUsingFallback = true;
+    state.cinemaRemote = "";
+    return;
+  }
+  try {
+    const remote = await loadCinemaFilms(supabase);
+    cinemaFilms = remote;
+    cinemaUsingFallback = false;
+    state.cinemaRemote = "";
+  } catch (error) {
+    cinemaFilms = CINEMA_FALLBACK;
+    cinemaUsingFallback = true;
+    state.cinemaRemote = isMissingSchema(error) ? "schema" : "offline";
+  }
 }
 
 async function refreshPrivate(paint) {
@@ -2476,7 +2737,7 @@ async function bootRemote() {
       forumPosts = [];
       communityTestimonies = [];
       await refreshRemote();
-      if (["account", "forum", "chat", "testimonies", "moderation", "live", "live-room", "private-mail"].includes(state.screen)) await render();
+      if (["account", "forum", "chat", "testimonies", "moderation", "live", "live-room", "private-mail", "cinema", "cinema-room"].includes(state.screen)) await render();
     });
     await refreshPublic();
     if (sessionUser) await refreshRemote();
@@ -2533,6 +2794,32 @@ async function sendPrivateReply(form) {
     toast("Réponse privée envoyée.");
     state.scrollTo = `pm-${form.dataset.id}`;
     await render({ scroll: false });
+  } catch (error) {
+    setFormError(form, mapWriteError(error));
+  }
+}
+
+async function submitFilm(form) {
+  const youtubeId = youtubeIdFrom(form.youtube.value);
+  if (!youtubeId) {
+    setFormError(form, "Le lien YouTube n'est pas reconnu. Colle l'adresse de la vidéo ou son identifiant.");
+    return;
+  }
+  if (rejectBlocked(form, "title") || (form.description.value.trim() && rejectBlocked(form, "description"))) return;
+  try {
+    const nextPosition = orderedCinemaFilms().reduce((max, film) => Math.max(max, Number(film.position) || 0), -1) + 1;
+    await saveCinemaFilm(supabase, {
+      id: form.dataset.id || null,
+      title: form.title.value.trim(),
+      description: form.description.value.trim(),
+      youtubeId,
+      category: form.category.value,
+      position: nextPosition
+    });
+    state.cinemaEditId = null;
+    await refreshCinema();
+    toast(form.dataset.id ? "Film enregistré." : "Film ajouté.");
+    await render();
   } catch (error) {
     setFormError(form, mapWriteError(error));
   }
@@ -2990,7 +3277,118 @@ function startDictation(button) {
   }
 }
 
+const MUSIC_SRC = "./assets/audio/handel-hallelujah.m4a";
+const MUSIC_KEY = "memoria-music";
+const MUSIC_VOLUME = 0.25;
+let musicAudio = null;
+let musicUnlocked = false;
+let musicFadeToken = 0;
+
+function musicEnabled() {
+  return localStorage.getItem(MUSIC_KEY) !== "off";
+}
+
+function musicShouldPlay() {
+  if (!musicEnabled() || !musicUnlocked || document.hidden) return false;
+  if (state.screen === "cinema-room" || state.screen === "live-room") return false;
+  if (testimonyDraft.recording) return false;
+  return true;
+}
+
+function ensureMusic() {
+  if (musicAudio) return musicAudio;
+  const audio = new Audio(MUSIC_SRC);
+  audio.loop = true;
+  audio.preload = "auto";
+  audio.volume = 0;
+  musicAudio = audio;
+  return audio;
+}
+
+function fadeMusic(target) {
+  const audio = ensureMusic();
+  const token = ++musicFadeToken;
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const from = audio.volume;
+  const finish = () => {
+    if (token !== musicFadeToken) return;
+    audio.volume = Math.min(1, Math.max(0, target));
+    if (target === 0) audio.pause();
+  };
+  if (reduce) {
+    if (target > 0 && audio.paused) {
+      audio.volume = target;
+      audio.play().catch(() => {});
+      return;
+    }
+    finish();
+    return;
+  }
+  if (target > 0 && audio.paused) {
+    audio.volume = 0;
+    audio.play().then(() => {
+      if (token === musicFadeToken) runMusicFade(audio, token, 0, target);
+    }).catch(() => {});
+    return;
+  }
+  runMusicFade(audio, token, from, target);
+}
+
+function runMusicFade(audio, token, from, target) {
+  const start = performance.now();
+  function step(now) {
+    if (token !== musicFadeToken) return;
+    const t = Math.min(1, Math.max(0, (now - start) / 700));
+    audio.volume = Math.min(1, Math.max(0, from + (target - from) * t));
+    if (t < 1) requestAnimationFrame(step);
+    else if (target === 0) audio.pause();
+  }
+  requestAnimationFrame(step);
+}
+
+function syncMusic() {
+  if (musicShouldPlay()) {
+    if (musicAudio && !musicAudio.paused && Math.abs(musicAudio.volume - MUSIC_VOLUME) < 0.02) return;
+    fadeMusic(MUSIC_VOLUME);
+    return;
+  }
+  if (musicAudio && !musicAudio.paused) fadeMusic(0);
+}
+
+function syncMusicButton() {
+  const button = document.getElementById("music-toggle");
+  if (!button) return;
+  const on = musicEnabled();
+  button.setAttribute("aria-pressed", on ? "true" : "false");
+  button.setAttribute("aria-label", on ? "Couper la musique" : "Mettre la musique");
+}
+
+function armMusic() {
+  const unlock = (event) => {
+    if (event.target?.closest?.("#music-toggle")) return;
+    musicUnlocked = true;
+    document.removeEventListener("pointerdown", unlock, true);
+    document.removeEventListener("keydown", unlock, true);
+    syncMusic();
+  };
+  document.addEventListener("pointerdown", unlock, true);
+  document.addEventListener("keydown", unlock, true);
+  document.addEventListener("visibilitychange", () => syncMusic());
+  syncMusicButton();
+}
+
 function bind() {
+  armMusic();
+  document.getElementById("music-toggle")?.addEventListener("click", () => {
+    musicUnlocked = true;
+    localStorage.setItem(MUSIC_KEY, musicEnabled() ? "off" : "on");
+    syncMusicButton();
+    syncMusic();
+  });
+  document.getElementById("mbc-button")?.addEventListener("click", () => {
+    setMbcOpen(!mbcOpen(), false);
+  });
+
   document.getElementById("back-button").addEventListener("click", async () => {
     const meta = screenMeta();
     if (!meta.back || !(await guardLeave())) return;
@@ -3038,7 +3436,37 @@ function bind() {
     if (event.target.id === "person-relation") syncRelationChips(event.target.value);
   });
 
+  document.addEventListener("click", (event) => {
+    const slot = document.getElementById("mbc-slot");
+    if (mbcOpen() && slot && !slot.contains(event.target)) closeMbcMenu(false);
+  });
+
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.cinemaMode && !dialogOpen) {
+      event.preventDefault();
+      state.cinemaMode = false;
+      if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+      void render({ scroll: false });
+      return;
+    }
+    if (mbcOpen() && !dialogOpen) {
+      const menu = document.getElementById("mbc-menu");
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeMbcMenu(true);
+        return;
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const items = [...(menu?.querySelectorAll("[role='menuitem']") || [])];
+        if (!items.length) return;
+        event.preventDefault();
+        const index = items.indexOf(document.activeElement);
+        const next = event.key === "ArrowDown" ? index + 1 : index - 1;
+        items[(next + items.length) % items.length].focus();
+        return;
+      }
+      if (menu) trapFocus(menu, event);
+    }
     if (event.key === "Escape" && !dialogOpen && state.lightboxId) {
       state.lightboxId = "";
       syncLightbox();
@@ -3049,6 +3477,92 @@ function bind() {
 async function handleAction(action, button) {
   busy = true;
   try {
+  if (action === "cinema-filter") {
+    state.cinemaFilter = button.dataset.value || "all";
+    await render({ scroll: false });
+    return;
+  }
+  if (action === "open-film") return navigate("cinema-room", { cinemaId: button.dataset.id });
+  if (action === "cinema-mode") {
+    state.cinemaMode = !state.cinemaMode;
+    if (!state.cinemaMode && document.fullscreenElement) {
+      try { await document.exitFullscreen(); } catch { /* le plein écran est déjà fermé */ }
+    }
+    await render({ scroll: false });
+    return;
+  }
+  if (action === "cinema-fullscreen") {
+    const stage = document.querySelector(".cinema-stage, .player");
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await stage?.requestFullscreen?.();
+    } catch {
+      toast("Le plein écran n'est pas disponible ici.");
+    }
+    return;
+  }
+  if (action === "edit-film") {
+    state.cinemaEditId = button.dataset.id;
+    return navigate("cinema");
+  }
+  if (action === "cancel-film-edit") {
+    state.cinemaEditId = null;
+    await render({ scroll: false });
+    return;
+  }
+  if (action === "publish-film") {
+    const film = cinemaFilms.find((item) => item.id === button.dataset.id);
+    if (!film) return;
+    try {
+      await setCinemaPublished(supabase, film.id, !film.is_published);
+      await refreshCinema();
+      toast(film.is_published ? "Film masqué." : "Film publié.");
+      await render({ scroll: false });
+    } catch (error) {
+      toast(mapWriteError(error));
+    }
+    return;
+  }
+  if (action === "move-film") {
+    const ordered = orderedCinemaFilms();
+    const index = ordered.findIndex((item) => item.id === button.dataset.id);
+    const next = index + Number(button.dataset.direction || 0);
+    if (index < 0 || next < 0 || next >= ordered.length) return;
+    const ids = ordered.map((item) => item.id);
+    [ids[index], ids[next]] = [ids[next], ids[index]];
+    try {
+      await saveCinemaOrder(supabase, ids);
+      await refreshCinema();
+      await render({ scroll: false });
+    } catch (error) {
+      toast(mapWriteError(error));
+    }
+    return;
+  }
+  if (action === "delete-film") {
+    const ok = await confirmDialog({
+      title: "Supprimer ce film ?",
+      message: "Il disparaît de Cinéma. Tu pourras le remettre plus tard avec son lien YouTube.",
+      confirmLabel: "Supprimer",
+      danger: true
+    });
+    if (!ok) return;
+    try {
+      await deleteCinemaFilm(supabase, button.dataset.id);
+      if (state.cinemaEditId === button.dataset.id) state.cinemaEditId = null;
+      await refreshCinema();
+      toast("Film supprimé.");
+      await render({ scroll: false });
+    } catch (error) {
+      toast(mapWriteError(error));
+    }
+    return;
+  }
+  if (action === "mbc-account") {
+    closeMbcMenu(false);
+    return navigate("account");
+  }
+  if (action === "mbc-share") return shareApp();
   if (action === "go") return navigate(button.dataset.screen);
   if (action === "open-live") return navigate("live-room", { liveId: button.dataset.id });
   if (action === "proposal-category") {
@@ -3409,6 +3923,7 @@ async function handleSubmit(form) {
   if (action === "send-proposal") return sendProposal(form);
   if (action === "reply-private") return sendPrivateReply(form);
   if (action === "create-live") return submitLive(form);
+  if (action === "save-film") return submitFilm(form);
   if (action === "send-live-comment") return submitLiveComment(form);
   if (action === "send-chat") return sendChat(form);
   if (action === "sign-in") return onSignIn(form);

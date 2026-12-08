@@ -59,7 +59,9 @@ test("le serveur et le client partagent les mêmes garde-fous", () => {
 });
 
 test("le cache du service worker couvre les fichiers servis", () => {
-  assert.match(worker, /memoria-pwa-v6/);
+  assert.match(worker, /memoria-pwa-v9/);
+  assert.doesNotMatch(worker, /memoria-pwa-v8/);
+  assert.match(worker, /handel-hallelujah\.m4a/);
   assert.doesNotMatch(worker, /memoria-pwa-v1/);
   for (const file of ["index.html", "styles.css", "app.js", "config.js", "safety.js", "storage.js", "remote.js", "manifest.webmanifest"]) {
     assert.match(worker, new RegExp(file.replace(".", "\\.")));
@@ -67,6 +69,30 @@ test("le cache du service worker couvre les fichiers servis", () => {
   assert.match(html, /lang="fr"/);
   assert.match(html, /app\.js/);
   assert.match(html, /manifest\.webmanifest/);
+  assert.match(html, /aria-label="MBC – compte et partage"/);
+  const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+  assert.match(app, /Partager l'application/);
+  assert.match(app, /title: "MEMOR'IA"/);
+  assert.match(app, /text: "Découvre MEMOR'IA"/);
+  assert.match(app, /url: "https:\/\/manobofficiel\.github\.io\/MEMOR-IA\/"/);
+  assert.match(app, /Lien copié/);
+  assert.match(app, /Mode cinéma/);
+  assert.match(app, /Quitter le mode cinéma/);
+  assert.match(app, /handel-hallelujah\.m4a/);
+  assert.match(app, /Malcolm Sargent/);
+  assert.match(app, /Electrola EJ 39/);
+  const cinema = readFileSync(new URL("../supabase/migrations/20261208030000_cinema.sql", import.meta.url), "utf8");
+  assert.match(cinema, /create table if not exists public\.cinema_films/);
+  assert.match(cinema, /youtube_id ~ '\^\[A-Za-z0-9_-\]\{11\}\$'/);
+  assert.match(cinema, /'jesus', 'dieu', 'bible', 'temoignage'/);
+  assert.match(cinema, /private\.is_admin\(\)/);
+  assert.match(cinema, /on conflict \(youtube_id\) do nothing/);
+  for (const id of ["FReVxyoucNU", "L0-8nUbfW5w", "wOJY7gRBkNU", "tPxYu0ZPsjs", "r4A91QVsUlI", "pYYIYRhlVoI"]) {
+    assert.match(cinema, new RegExp(id));
+    assert.match(app, new RegExp(id));
+  }
+  assert.match(schema, /cinema_films/);
+  readFileSync(new URL("../assets/audio/handel-hallelujah.m4a", import.meta.url));
   for (const icon of manifest.icons) {
     assert.match(worker, new RegExp(icon.src.replace(".", "\\.")));
     readFileSync(new URL(`../${icon.src}`, import.meta.url));
